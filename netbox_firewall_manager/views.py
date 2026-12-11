@@ -1,8 +1,24 @@
+from django.contrib import messages
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import ValidationError
 from django.db.models import Count
+from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.translation import gettext_lazy as _
+from django.views.generic import View
 
 from extras.ui.panels import CustomFieldsPanel, TagsPanel
+from netbox.object_actions import (
+    AddObject,
+    BulkDelete,
+    BulkEdit,
+    BulkExport,
+    BulkImport,
+    BulkRename,
+    DeleteObject,
+    EditObject,
+    ObjectAction,
+)
+from netbox.plugins import get_plugin_config
 from netbox.ui import layout
 from netbox.ui.panels import CommentsPanel, RelatedObjectsPanel
 from netbox.views import generic
@@ -10,16 +26,19 @@ from utilities.exceptions import AbortTransaction
 from utilities.forms import restrict_form_fields
 from utilities.views import GetRelatedModelsMixin, register_model_view
 
-from . import filtersets, forms, models, tables
+from . import crypto, filtersets, forms, models, tables
 from .choices import AddressTypeChoices, ObjectTypeChoices, ServiceTypeChoices
 from .resolve import resolve_group
 from .ui.panels import (
+    AccessMethodPanel,
+    AccessMethodTargetsPanel,
     CompliancePanel,
     FirewallGroupPanel,
     FirewallObjectPanel,
     FirewallRolePanel,
     GroupMembersPanel,
     GroupSummaryPanel,
+    TargetAccessPanel,
     UsagePanel,
     object_usage,
 )
@@ -118,12 +137,24 @@ def _object_queryset():
     )
 
 
+class BulkAddObject(ObjectAction):
+    """
+    Create many objects from a pattern.
+    """
+
+    name = 'bulk_add'
+    label = _('Bulk Create')
+    permissions_required = {'add'}
+    template_name = 'netbox_firewall_manager/buttons/bulk_add.html'
+
+
 @register_model_view(models.FirewallObject, 'list', path='', detail=False)
 class FirewallObjectListView(generic.ObjectListView):
     queryset = _object_queryset()
     table = tables.FirewallObjectTable
     filterset = filtersets.FirewallObjectFilterSet
     filterset_form = forms.FirewallObjectFilterForm
+    actions = (AddObject, BulkAddObject, BulkImport, BulkExport, BulkEdit, BulkRename, BulkDelete)
 
 
 @register_model_view(models.FirewallObject)
@@ -134,6 +165,7 @@ class FirewallObjectView(generic.ObjectView):
     layout = layout.SimpleLayout(
         left_panels=[
             FirewallObjectPanel(),
+            TargetAccessPanel(),
         ],
         right_panels=[
             TagsPanel(),
@@ -160,7 +192,7 @@ class FirewallObjectBulkCreateView(generic.BulkCreateView):
     """
     Create many addresses or services from a pattern: one object per value.
     The name of each object is rendered from the name field, where {value}
-    (and {protocol} for services) are replaced.
+    (and {protocol}, the service type, for services) are replaced.
     """
 
     queryset = models.FirewallObject.objects.all()
@@ -196,15 +228,14 @@ class FirewallObjectBulkCreateView(generic.BulkCreateView):
             raise AbortTransaction()
 
         object_type = request.POST.get('type')
-        protocol = request.POST.get('protocol') or 'tcp'
+        service_type = request.POST.get('service_type') or ServiceTypeChoices.TYPE_TCP
         new_objects = []
         for value in values:
             data = request.POST.copy()
-            data['name'] = name_template.replace('{value}', value).replace('{protocol}', protocol)
+            data['name'] = name_template.replace('{value}', value).replace('{protocol}', service_type)
             if object_type == ObjectTypeChoices.TYPE_SERVICE:
-                data['service_type'] = ServiceTypeChoices.TYPE_TCP_UDP
-                data['tcp_ports'] = value if protocol == 'tcp' else ''
-                data['udp_ports'] = value if protocol == 'udp' else ''
+                data['service_type'] = service_type
+                data['ports'] = value
             else:
                 data['address'] = value
                 data.setdefault('address_type', AddressTypeChoices.TYPE_HOST)
@@ -325,3 +356,217 @@ class FirewallGroupBulkDeleteView(generic.BulkDeleteView):
     queryset = _group_queryset()
     filterset = filtersets.FirewallGroupFilterSet
     table = tables.FirewallGroupTable
+
+
+#
+# Access methods
+#
+
+
+def can_revoke_access_methods(user):
+    """
+    True if `user` may delete the access methods of other users.
+    """
+    return bool(
+        user.is_authenticated
+        and user.is_superuser
+        and get_plugin_config('netbox_firewall_manager', 'superusers_can_revoke_access_methods')
+    )
+
+
+def access_method_queryset(queryset, user, action):
+    """
+    The access methods `user` may see ('view'), edit ('change') or delete
+    ('delete'). Access methods belong to their owner: NetBox permissions do
+    not apply. Superusers see all of them (without their secrets) and may
+    delete them if the plugin setting allows it; they never edit them.
+    """
+    if not user.is_authenticated:
+        return queryset.none()
+    if action == 'view' and user.is_superuser:
+        return queryset
+    if action == 'delete' and can_revoke_access_methods(user):
+        return queryset
+    return queryset.filter(user=user)
+
+
+class AccessMethodPermissionMixin:
+    """
+    Replaces the NetBox permission check of a generic view: any user who is
+    logged in may manage their own access methods (see
+    access_method_queryset()).
+    """
+
+    access_action = 'view'
+
+    def has_permission(self):
+        user = self.request.user
+        if not user.is_authenticated:
+            return False
+        self.queryset = access_method_queryset(self.queryset, user, self.access_action)
+        return True
+
+
+class AddAccessMethod(AddObject):
+    permissions_required = set()
+
+
+class EditAccessMethod(EditObject):
+    permissions_required = set()
+
+
+class DeleteAccessMethod(DeleteObject):
+    permissions_required = set()
+
+
+def _access_method_queryset():
+    return models.AccessMethod.objects.select_related('user').annotate(
+        target_count=Count('target_access', distinct=True),
+    )
+
+
+@register_model_view(models.AccessMethod, 'list', path='', detail=False)
+class AccessMethodListView(AccessMethodPermissionMixin, generic.ObjectListView):
+    queryset = _access_method_queryset()
+    table = tables.AccessMethodTable
+    filterset = filtersets.AccessMethodFilterSet
+    filterset_form = forms.AccessMethodFilterForm
+    actions = (AddAccessMethod,)
+
+    def get(self, request):
+        if error := crypto.encryption_error():
+            messages.warning(request, error)
+        return super().get(request)
+
+    def get_table(self, data, request, bulk_actions=True):
+        table = super().get_table(data, request, bulk_actions=bulk_actions)
+        # Columns that only the owner may see (tables.OwnerOnlyColumn)
+        table.user = request.user
+        if not request.user.is_superuser:
+            table.columns.hide('user')
+        return table
+
+
+@register_model_view(models.AccessMethod)
+class AccessMethodView(AccessMethodPermissionMixin, generic.ObjectView):
+    queryset = _access_method_queryset()
+    template_name = 'generic/object.html'
+    layout = layout.SimpleLayout(
+        left_panels=[
+            AccessMethodPanel(),
+        ],
+        right_panels=[
+            AccessMethodTargetsPanel(),
+        ],
+    )
+
+    def get_permitted_actions(self, user, model=None):
+        if model is not None and model.is_owned_by(user):
+            return [EditAccessMethod, DeleteAccessMethod]
+        if can_revoke_access_methods(user):
+            return [DeleteAccessMethod]
+        return []
+
+    def get_extra_context(self, request, instance):
+        targets = []
+        if instance.is_owned_by(request.user):
+            targets = list(
+                models.FirewallObject.objects.restrict(request.user, 'view').filter(
+                    access__access_method=instance
+                )
+            )
+        return {
+            'is_owner': instance.is_owned_by(request.user),
+            'access_targets': targets,
+        }
+
+
+@register_model_view(models.AccessMethod, 'add', detail=False)
+@register_model_view(models.AccessMethod, 'edit')
+class AccessMethodEditView(AccessMethodPermissionMixin, generic.ObjectEditView):
+    queryset = models.AccessMethod.objects.all()
+    form = forms.AccessMethodForm
+    template_name = 'netbox_firewall_manager/accessmethod_edit.html'
+    access_action = 'change'
+
+    def alter_object(self, obj, request, url_args, url_kwargs):
+        if not obj.pk:
+            obj.user = request.user
+        # The form limits the targets it changes to those the user may view
+        obj._current_user = request.user
+        return obj
+
+    def get_extra_context(self, request, instance):
+        return {
+            'encryption_error': crypto.encryption_error(),
+        }
+
+
+@register_model_view(models.AccessMethod, 'delete')
+class AccessMethodDeleteView(AccessMethodPermissionMixin, generic.ObjectDeleteView):
+    queryset = models.AccessMethod.objects.all()
+    access_action = 'delete'
+
+    def _get_dependent_objects(self, obj):
+        # Which targets another user reaches with the access method is theirs to know
+        if not obj.is_owned_by(self.request.user):
+            return {}
+        return super()._get_dependent_objects(obj)
+
+
+@register_model_view(models.FirewallObject, 'access', path='access')
+class TargetAccessEditView(LoginRequiredMixin, View):
+    """
+    Select the access method the current user uses for a target. Any user
+    who may view the target selects their own access method.
+    """
+
+    template_name = 'netbox_firewall_manager/targetaccess_edit.html'
+
+    def _get_target(self, request, pk):
+        return get_object_or_404(
+            models.FirewallObject.objects.restrict(request.user, 'view').filter(
+                type=ObjectTypeChoices.TYPE_TARGET
+            ),
+            pk=pk,
+        )
+
+    def _render(self, request, target, form):
+        return render(request, self.template_name, {
+            'object': target,
+            'form': form,
+            'return_url': target.get_absolute_url(),
+        })
+
+    def get(self, request, pk):
+        target = self._get_target(request, pk)
+        access = models.TargetAccess.objects.filter(user=request.user, target=target).first()
+        form = forms.TargetAccessForm(
+            user=request.user,
+            initial={'access_method': access.access_method_id if access else None},
+        )
+        return self._render(request, target, form)
+
+    def post(self, request, pk):
+        target = self._get_target(request, pk)
+        form = forms.TargetAccessForm(request.POST, user=request.user)
+        if not form.is_valid():
+            return self._render(request, target, form)
+
+        method = form.cleaned_data['access_method']
+        access = models.TargetAccess.objects.filter(user=request.user, target=target).first()
+        if method is None:
+            if access is not None:
+                access.delete()
+        else:
+            if access is None:
+                access = models.TargetAccess(user=request.user, target=target)
+            access.access_method = method
+            try:
+                access.full_clean()
+            except ValidationError as e:
+                form.add_error(None, e.messages)
+                return self._render(request, target, form)
+            access.save()
+        messages.success(request, _('Your access method for {target} is saved.').format(target=target))
+        return redirect(target.get_absolute_url())

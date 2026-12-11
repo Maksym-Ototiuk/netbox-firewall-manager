@@ -67,7 +67,7 @@ class FirewallObjectViewTestCase(ModelViewTestCase, ViewTestCases.PrimaryObjectV
             'tags': [t.pk for t in tags],
         }
         cls.csv_data = (
-            'name,type,address_type,address,service_type,tcp_ports',
+            'name,type,address_type,address,service_type,ports',
             'Host 4,address,host,10.0.0.4,,',
             'Network 5,address,network,10.5.0.0/16,,',
             'Web 6,service,,,tcp-udp,"80,443"',
@@ -104,7 +104,7 @@ class FirewallObjectViewTestCase(ModelViewTestCase, ViewTestCases.PrimaryObjectV
         data = {
             'pattern': '6[1-2]00, 8000-8100',
             'type': 'service',
-            'protocol': 'udp',
+            'service_type': 'udp',
             'name': '{protocol}-{value}',
         }
         response = self.client.post(reverse('plugins:netbox_firewall_manager:firewallobject_bulk_add'), data)

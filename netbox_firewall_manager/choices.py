@@ -3,12 +3,12 @@ from django.utils.translation import gettext_lazy as _
 from utilities.choices import ChoiceSet
 
 __all__ = (
+    'AccessMethodTypeChoices',
     'AddressTypeChoices',
-    'BulkServiceProtocolChoices',
     'GroupTypeChoices',
     'ObjectTypeChoices',
+    'PORT_SERVICE_TYPES',
     'ServiceTypeChoices',
-    'TargetPlatformChoices',
     'TechnologyChoices',
 )
 
@@ -58,17 +58,20 @@ class AddressTypeChoices(ChoiceSet):
 
 class ServiceTypeChoices(ChoiceSet):
     """
-    The kinds of services, as in FortiManager: TCP and UDP ports (one service
-    may hold port lists for both protocols), ICMP or ICMPv6 with an optional
-    type and code, or an IP protocol number.
+    The kinds of services: TCP, UDP or both with one list of ports, ICMP or
+    ICMPv6 with an optional type and code, or an IP protocol number.
     """
 
+    TYPE_TCP = 'tcp'
+    TYPE_UDP = 'udp'
     TYPE_TCP_UDP = 'tcp-udp'
     TYPE_ICMP = 'icmp'
     TYPE_ICMPV6 = 'icmpv6'
     TYPE_IP = 'ip'
 
     CHOICES = [
+        (TYPE_TCP, _('TCP')),
+        (TYPE_UDP, _('UDP')),
         (TYPE_TCP_UDP, _('TCP/UDP')),
         (TYPE_ICMP, _('ICMP')),
         (TYPE_ICMPV6, _('ICMPv6')),
@@ -76,19 +79,13 @@ class ServiceTypeChoices(ChoiceSet):
     ]
 
 
-class BulkServiceProtocolChoices(ChoiceSet):
-    """
-    Protocols of services created in bulk: one protocol and one port or port
-    range per service.
-    """
-
-    PROTOCOL_TCP = 'tcp'
-    PROTOCOL_UDP = 'udp'
-
-    CHOICES = [
-        (PROTOCOL_TCP, 'TCP'),
-        (PROTOCOL_UDP, 'UDP'),
-    ]
+# Service types that hold a list of ports, and the protocols each of them
+# stands for
+PORT_SERVICE_TYPES = {
+    ServiceTypeChoices.TYPE_TCP: ('tcp',),
+    ServiceTypeChoices.TYPE_UDP: ('udp',),
+    ServiceTypeChoices.TYPE_TCP_UDP: ('tcp', 'udp'),
+}
 
 
 class TechnologyChoices(ChoiceSet):
@@ -106,11 +103,16 @@ class TechnologyChoices(ChoiceSet):
     ]
 
 
-class TargetPlatformChoices(ChoiceSet):
-    PLATFORM_UBUNTU_2404 = 'ubuntu-24.04'
-    PLATFORM_UBUNTU_2604 = 'ubuntu-26.04'
+class AccessMethodTypeChoices(ChoiceSet):
+    """
+    Kinds of access methods: how a user connects to a target or to a
+    management system.
+    """
+
+    TYPE_SSH_KEY = 'ssh-key'
+    TYPE_API_TOKEN = 'api-token'
 
     CHOICES = [
-        (PLATFORM_UBUNTU_2404, 'Ubuntu 24.04'),
-        (PLATFORM_UBUNTU_2604, 'Ubuntu 26.04'),
+        (TYPE_SSH_KEY, _('SSH key'), 'blue'),
+        (TYPE_API_TOKEN, _('API token'), 'purple'),
     ]

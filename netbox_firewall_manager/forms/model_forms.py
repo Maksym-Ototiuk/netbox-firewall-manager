@@ -6,7 +6,6 @@ from django.utils.translation import gettext_lazy as _
 from dcim.models import Device, Interface
 from ipam.models import IPAddress, Prefix
 from netbox.forms import OrganizationalModelForm, PrimaryModelForm
-from utilities.forms import add_blank_choice
 from utilities.forms.fields import (
     ColorField,
     DynamicModelChoiceField,
@@ -18,11 +17,11 @@ from utilities.forms.widgets import HTMXSelect
 from virtualization.models import VirtualMachine, VMInterface
 
 from ..choices import (
+    PORT_SERVICE_TYPES,
     AddressTypeChoices,
     GroupTypeChoices,
     ObjectTypeChoices,
     ServiceTypeChoices,
-    TargetPlatformChoices,
     TechnologyChoices,
 )
 from ..models import (
@@ -195,12 +194,11 @@ class FirewallObjectForm(PrimaryModelForm):
     service_type = forms.ChoiceField(
         label=_('Service type'),
         choices=ServiceTypeChoices,
-        initial=ServiceTypeChoices.TYPE_TCP_UDP,
+        initial=ServiceTypeChoices.TYPE_TCP,
         required=False,
         widget=HTMXSelect(),
     )
-    tcp_ports = PortRangesField(label=_('TCP ports'))
-    udp_ports = PortRangesField(label=_('UDP ports'))
+    ports = PortRangesField(label=_('Ports'))
     icmp_type = forms.IntegerField(
         label=_('ICMP type'),
         min_value=0,
@@ -229,11 +227,6 @@ class FirewallObjectForm(PrimaryModelForm):
         choices=TechnologyChoices,
         required=False,
         help_text=_('Firewall that manages the rules on the target'),
-    )
-    platform = forms.ChoiceField(
-        label=_('Platform'),
-        choices=add_blank_choice(TargetPlatformChoices),
-        required=False,
     )
     device = DynamicModelChoiceField(
         label=_('Device'),
@@ -348,14 +341,14 @@ class FirewallObjectForm(PrimaryModelForm):
         return FieldSet(*fields, name=_('Address'))
 
     def _init_service(self):
-        service_type = get_field_value(self, 'service_type') or ServiceTypeChoices.TYPE_TCP_UDP
-        if service_type == ServiceTypeChoices.TYPE_TCP_UDP:
-            fields = ['service_type', 'tcp_ports', 'udp_ports']
+        service_type = get_field_value(self, 'service_type') or ServiceTypeChoices.TYPE_TCP
+        if service_type in PORT_SERVICE_TYPES:
+            fields = ['service_type', 'ports']
         elif service_type in (ServiceTypeChoices.TYPE_ICMP, ServiceTypeChoices.TYPE_ICMPV6):
             fields = ['service_type', 'icmp_type', 'icmp_code']
         else:
             fields = ['service_type', 'ip_protocol']
-        for field in ('tcp_ports', 'udp_ports', 'icmp_type', 'icmp_code', 'ip_protocol'):
+        for field in ('ports', 'icmp_type', 'icmp_code', 'ip_protocol'):
             if field not in fields:
                 del self.fields[field]
         return FieldSet(*fields, name=_('Service'))

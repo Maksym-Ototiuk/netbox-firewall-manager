@@ -1,11 +1,18 @@
 import django_tables2 as tables
+from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 
-from netbox.tables import OrganizationalModelTable, PrimaryModelTable, columns
+from netbox.tables import (
+    BaseTable,
+    OrganizationalModelTable,
+    PrimaryModelTable,
+    columns,
+)
 
-from .models import FirewallGroup, FirewallObject, FirewallRole
+from .models import AccessMethod, FirewallGroup, FirewallObject, FirewallRole
 
 __all__ = (
+    'AccessMethodTable',
     'FirewallGroupTable',
     'FirewallObjectTable',
     'FirewallRoleTable',
@@ -80,9 +87,6 @@ class FirewallObjectTable(PrimaryModelTable):
     technology = columns.ChoiceFieldColumn(
         verbose_name=_('Firewall'),
     )
-    platform = columns.ChoiceFieldColumn(
-        verbose_name=_('Platform'),
-    )
     device = tables.Column(
         verbose_name=_('Device'),
         linkify=True,
@@ -107,7 +111,6 @@ class FirewallObjectTable(PrimaryModelTable):
             'address_type',
             'service_type',
             'technology',
-            'platform',
             'device',
             'virtual_machine',
             'description',
@@ -191,3 +194,77 @@ class FirewallGroupTable(PrimaryModelTable):
             'has_duplicates',
             'description',
         )
+
+
+class OwnerOnlyColumn(tables.Column):
+    """
+    A column whose value is shown only in the rows of the current user's own
+    access methods (the view sets table.user).
+    """
+
+    def render(self, value, record, table):
+        user = getattr(table, 'user', None)
+        if user is None or record.user_id != user.pk:
+            return format_html('<span class="text-muted" title="{}">&bull;&bull;&bull;</span>', _('Hidden'))
+        return value
+
+
+class AccessMethodTable(BaseTable):
+    """
+    Access methods. Superusers see the access methods of all users, but only
+    the name, type and dates of those of others.
+    """
+
+    name = tables.Column(
+        verbose_name=_('Name'),
+        linkify=True,
+    )
+    user = tables.Column(
+        verbose_name=_('User'),
+    )
+    type = columns.ChoiceFieldColumn(
+        verbose_name=_('Type'),
+    )
+    username = OwnerOnlyColumn(
+        verbose_name=_('Username'),
+    )
+    key = OwnerOnlyColumn(
+        accessor='key_display',
+        verbose_name=_('Key'),
+        orderable=False,
+    )
+    fingerprint = OwnerOnlyColumn(
+        verbose_name=_('Fingerprint'),
+        attrs={'td': {'class': 'font-monospace'}},
+    )
+    is_default = columns.BooleanColumn(
+        verbose_name=_('Default'),
+    )
+    target_count = OwnerOnlyColumn(
+        verbose_name=_('Targets'),
+    )
+    created = columns.DateTimeColumn(
+        verbose_name=_('Created'),
+        timespec='minutes',
+    )
+    last_updated = columns.DateTimeColumn(
+        verbose_name=_('Last updated'),
+        timespec='minutes',
+    )
+
+    class Meta(BaseTable.Meta):
+        model = AccessMethod
+        fields = (
+            'name',
+            'user',
+            'type',
+            'username',
+            'key',
+            'fingerprint',
+            'is_default',
+            'target_count',
+            'description',
+            'created',
+            'last_updated',
+        )
+        default_columns = ('name', 'user', 'type', 'username', 'key', 'is_default', 'target_count', 'description')

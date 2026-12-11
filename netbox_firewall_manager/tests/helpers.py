@@ -20,7 +20,7 @@ def make_address(name, value, address_type='host', **kwargs):
 
 
 def make_service(name, **kwargs):
-    kwargs.setdefault('service_type', 'tcp-udp')
+    kwargs.setdefault('service_type', 'tcp')
     return make_object(name=name, type='service', **kwargs)
 
 

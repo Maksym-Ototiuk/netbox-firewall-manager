@@ -6,10 +6,11 @@ with **UFW** or **nftables**, deployed with the Ansible roles
 [ansible-role-ufw](https://github.com/Maksym-Ototiuk/ansible-role-ufw) and
 [ansible-role-nft](https://github.com/Maksym-Ototiuk/ansible-role-nft).
 
-> **Status: alpha.** Version 0.1.0 contains the building blocks of policies:
-> **objects and groups**. Policies, rules, rendering and deployment are
-> planned (see [TODO](#todo)). Until version 1.0 the database schema can
-> change without a migration path, see [Upgrading](#upgrading-before-10).
+> **Status: alpha.** Version 0.2.0 contains the building blocks of policies:
+> **objects, groups and personal access methods**. Policies, rules,
+> rendering and deployment are planned (see [TODO](#todo)). Until version 1.0
+> the database schema can change without a migration path, see
+> [Upgrading](#upgrading-before-10).
 
 ## What problems it solves
 
@@ -23,9 +24,12 @@ The plugin keeps the firewall catalog in one place, like the object catalogs
 of FortiManager or Check Point:
 
 - **address objects** (hosts, networks, ranges, wildcard masks);
-- **service objects** (TCP/UDP ports, ICMP, IP protocols);
+- **service objects** (TCP, UDP and TCP/UDP ports, ICMP, IP protocols);
 - **targets**, the servers whose firewall is managed;
 - **groups** of these objects and of NetBox objects, which can be nested.
+
+Each user keeps their own **access methods** (SSH keys, API tokens) for the
+targets, encrypted and hidden from everybody else, administrators included.
 
 For every group the plugin shows whether each firewall technology can
 express it (**compliance**), which values are duplicated, and what the group
@@ -33,16 +37,18 @@ resolves to.
 
 ## Features
 
-- Menu **Firewall Manager** with the sections *Objects & Groups* and
-  *Organization*.
+- Menu **Firewall Manager** with the sections *Objects & Groups*, *Access*
+  and *Settings*.
 - Address objects: host, network, range and IPv4 wildcard (non-contiguous
   mask), IPv4 and IPv6.
-- Service objects: TCP/UDP (TCP and UDP port lists in one service), ICMP and
+- Service objects: TCP, UDP or TCP/UDP with one list of ports, ICMP and
   ICMPv6 (type and code), IP protocol number.
-- Targets: firewall (UFW or nftables), platform (Ubuntu 24.04 or 26.04),
-  optional link to a device or virtual machine, management address and port.
+- Targets: firewall (UFW or nftables), optional link to a device or virtual
+  machine, management address and port.
 - Bulk create with patterns, for example `10.0.[1-3].0/24` or `6[1-3]00`:
   one object per value.
+- A default address group **Internet**: any IPv4 and IPv6 address except
+  private, special-purpose and reserved networks.
 - Address groups with address objects, NetBox IP addresses, prefixes,
   interfaces, VM interfaces, devices and virtual machines, nested address
   groups and excluded members (*except*).
@@ -54,6 +60,8 @@ resolves to.
 - Roles with colors for objects and groups.
 - Filters for compliance, duplicates and unused objects and groups.
 - Bulk import, export, edit and delete; global search; REST API and GraphQL.
+- Access methods: personal SSH keys and API tokens, encrypted at rest, and
+  the choice of the SSH key per target.
 
 ## Usage
 
@@ -68,13 +76,15 @@ the form shows the fields of that type.
 | Address | Network   | `10.0.0.0/24`; host bits must be zero                        |
 | Address | Range     | first and last address, `10.0.0.10` – `10.0.0.20`            |
 | Address | Wildcard  | IPv4 address and wildcard mask, `10.0.0.1` / `0.0.255.0`     |
-| Service | TCP/UDP   | TCP ports and/or UDP ports: `80,443,8000-8100`, `6[1-3]00`   |
+| Service | TCP       | ports: `80,443,8000-8100`, `6[1-3]00`                        |
+| Service | UDP       | ports, as for TCP                                            |
+| Service | TCP/UDP   | ports, the same for TCP and UDP (for example DNS: `53`)      |
 | Service | ICMP      | ICMP or ICMPv6, optional type and code                       |
 | Service | IP        | IP protocol number, for example `47` (GRE)                   |
-| Target  | –         | firewall, platform, device or VM, management address, port  |
+| Target  | –         | firewall, device or VM, management address, port             |
 
-A service with several ports is shown with an *Expanded* note: it becomes
-one rule entry per protocol and port.
+A service with several ports, or a TCP/UDP service, is shown with an
+*Expanded* note: it becomes one rule entry per protocol and port.
 
 The management address of a target is, in this order: the selected NetBox IP
 address or host object, otherwise the primary IP address of the linked
@@ -84,17 +94,18 @@ The type of an object cannot be changed after it is created.
 
 ### Bulk create
 
-On the *Bulk Create* tab of the object form you create many addresses or
-services at once. Enter a pattern; each value becomes one object:
+*Bulk Create* creates many addresses or services at once. Open it with the
+button in the menu (next to *Objects*), on the object list, or with the tab
+of the add form. Enter a pattern; each value becomes one object:
 
 - addresses: `10.0.[1-3].1` creates three hosts; with the address type
   *Network*, `10.[1-2].0.0/16` creates two networks;
-- services: `6[1-3]00, 8000-8100` creates one TCP (or UDP) service per port
-  or range.
+- services: `6[1-3]00, 8000-8100` creates one TCP, UDP or TCP/UDP service
+  per port or range.
 
-Use `{value}` in the name (and `{protocol}` for services), for example
-`web-{value}` or `{protocol}-{value}`. Patterns are accepted only on this
-tab; the address field of the normal form takes one value.
+Use `{value}` in the name (and `{protocol}` for services: `tcp`, `udp` or
+`tcp-udp`), for example `web-{value}` or `{protocol}-{value}`. Patterns are
+accepted only here; the address field of the normal form takes one value.
 
 ### Groups
 
@@ -129,11 +140,65 @@ An orange note lists values that the group contains more than once
 (duplicates). A note also tells when an object or group is not used in any
 group; both can be found with the list filters.
 
+### The group *Internet*
+
+When the plugin tables are created, the plugin creates the address group
+**Internet**: the objects *Any IPv4* (`0.0.0.0/0`) and *Any IPv6* (`::/0`),
+except the networks that are not reachable on the Internet (IANA
+special-purpose registries, RFC 6890):
+
+- IPv4: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`,
+  `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`,
+  `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`,
+  `224.0.0.0/4`, `240.0.0.0/4`;
+- IPv6: `::/128`, `::1/128`, `::ffff:0:0/96`, `64:ff9b:1::/48`, `100::/64`,
+  `2001:2::/48`, `2001:db8::/32`, `3fff::/20`, `5f00::/16`, `fc00::/7`,
+  `fe80::/10`, `fec0::/10`, `ff00::/8`.
+
+Each network is an address object with the RFC in its description. The
+group and the objects are ordinary objects: change or delete them as you
+like; they are not created again. Because the group uses *except*, it is
+compliant with nftables only. The setting `create_default_objects` turns
+this off.
+
+### Access methods
+
+*Firewall Manager → Access Methods* lists your own access methods. Every
+user who can log in manages their own; no permission is needed.
+
+- **SSH key**: the SSH user and the whole private key file (OpenSSH or PEM
+  format). The key must be protected by a passphrase (setting
+  `require_ssh_key_passphrase`). The passphrase will be asked for at
+  deployment and is never stored. Ed25519, ECDSA and RSA keys (2048 bits or
+  more) are accepted; DSA keys and security keys (FIDO, `sk-…`) are not.
+- **API token**: for management systems (planned), with an optional user
+  name.
+
+The secret is encrypted with the key from the setting `encryption_key` and
+is never shown again, not even to its owner; to replace it, upload it again.
+The page of an SSH key shows its type, fingerprint and public key.
+
+Access methods are personal:
+
+- other users do not see them;
+- superusers see that they exist (name, type, owner, dates), but not their
+  details, and cannot change them; they can delete (revoke) them unless the
+  setting `superusers_can_revoke_access_methods` is off;
+- deleting a user deletes their access methods;
+- the change log records who created, changed or deleted an access method,
+  without the secret and the key details. Which key a user selects for a
+  target is not recorded.
+
+**SSH key per target.** Mark one SSH key as *default*: it is used for all
+targets. To use another key for some targets, select them in the form of
+that key, or use the panel *My access method* on the page of a target
+(*Change*). Each user makes their own choice.
+
 ### Compliance
 
 | Technology | Address group                              | Service group                                         | Target group                |
 | ---------- | ------------------------------------------ | ----------------------------------------------------- | --------------------------- |
-| UFW        | no wildcards, no ranges, no excluded members | TCP/UDP and the IP protocols ESP, AH, GRE, IGMP, IPv6 | all targets use UFW         |
+| UFW        | no wildcards, no ranges, no excluded members | TCP, UDP and the IP protocols ESP, AH, GRE, IGMP, IPv6 | all targets use UFW        |
 | nftables   | always                                     | always                                                | all targets use nftables    |
 
 Nested groups count: a group is compliant only if everything it resolves to
@@ -149,13 +214,17 @@ is compliant.
   them from the group first.
 - Groups are recalculated in the request that changes them. Very large group
   hierarchies can make such requests slower.
-- No policies, rules or deployment yet.
+- No policies, rules or deployment yet: access methods are stored, but not
+  used yet.
+- Access methods have no REST API and no GraphQL: secrets are entered in the
+  web interface only.
 
 ## Compatibility
 
 | Plugin | NetBox        | Python      |
 | ------ | ------------- | ----------- |
 | 0.1.x  | 4.7.7 – 4.7.x | 3.12 – 3.14 |
+| 0.2.x  | 4.7.7 – 4.7.x | 3.12 – 3.14 |
 
 ## Installation
 
@@ -180,12 +249,20 @@ instead:
 pip install git+https://github.com/Maksym-Ototiuk/netbox-firewall-manager
 ```
 
-Enable the plugin in `/opt/netbox/netbox/netbox/configuration.py`:
+Enable the plugin in `/opt/netbox/netbox/netbox/configuration.py` and set
+the key that encrypts the secrets of access methods (see
+[Settings](#settings)):
 
 ```python
 PLUGINS = [
     'netbox_firewall_manager',
 ]
+
+PLUGINS_CONFIG = {
+    'netbox_firewall_manager': {
+        'encryption_key': '<a random string of at least 32 characters>',
+    },
+}
 ```
 
 Apply the database migrations, update the search index and restart NetBox:
@@ -214,7 +291,33 @@ described in [Installation](#installation).
 
 ## Settings
 
-Version 0.1.0 has no settings.
+Settings go to `PLUGINS_CONFIG['netbox_firewall_manager']` in the NetBox
+configuration.
+
+| Setting                                | Default | Meaning |
+| -------------------------------------- | ------- | ------- |
+| `encryption_key`                       | none    | Key that encrypts the secrets of access methods, at least 32 characters. Without it, access methods cannot be added. |
+| `previous_encryption_keys`             | `[]`    | Former keys, used only to decrypt secrets while the key is changed. |
+| `require_ssh_key_passphrase`           | `True`  | SSH keys must be protected by a passphrase. |
+| `superusers_can_revoke_access_methods` | `True`  | Superusers may delete the access methods of other users (never see or change them). |
+| `create_default_objects`               | `True`  | Create the group *Internet* and its objects when the plugin tables are created. |
+
+Generate the encryption key once and keep it with the NetBox configuration
+(it is not stored in the database, so a database dump alone does not reveal
+the secrets; without the key, the secrets are lost):
+
+```shell
+python3 -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+To change the key: set the new key as `encryption_key`, move the old one to
+`previous_encryption_keys`, restart NetBox and run
+
+```shell
+python3 manage.py firewall_manager_reencrypt
+```
+
+then remove the old key from `previous_encryption_keys`.
 
 ## REST API and GraphQL
 
@@ -228,12 +331,14 @@ REST API endpoints, under `/api/plugins/firewall-manager/`:
 | `group-members/`  | members of groups          |
 
 Port lists are written as lists of inclusive ranges, like VLAN ID ranges in
-NetBox: `"tcp_ports": [[80, 80], [8000, 8100]]`. The calculated fields of
+NetBox: `"ports": [[80, 80], [8000, 8100]]`. The calculated fields of
 groups (`compliant_ufw`, `compliant_nftables`, `has_duplicates`,
 `content_hash`) are read-only.
 
 GraphQL query fields: `firewall_role`, `firewall_object`, `firewall_group`,
 `firewall_group_member` and their `_list` variants.
+
+Access methods are not available in the REST API and GraphQL.
 
 ## Development
 
@@ -277,21 +382,18 @@ section.
 
 Planned work, in this order:
 
-1. **Access methods**: personal SSH keys and API tokens of each user,
-   encrypted, visible to their owner only (administrators can see only that
-   a secret exists). An SSH key must have a passphrase; the passphrase is
-   asked for at deployment and never stored.
-2. **Policies and rules**: policies assigned to targets and target groups,
+1. **Policies and rules**: policies assigned to targets and target groups,
    stacked by weight, with a compliance type, rules that can be disabled,
    IPv4 / IPv6 switches per rule, and a note on groups with the number of
    policies that wait for recalculation.
-3. **Rendering**: variables for the UFW and nftables roles, a revision hash
+2. **Rendering**: variables for the UFW and nftables roles, a revision hash
    (installed and current), recalculation after changes and on a schedule.
-4. **Deployment** with Ansible from the NetBox server, in queues and workers
+3. **Deployment** with Ansible from the NetBox server, in queues and workers
    of its own, each run isolated (own ssh-agent, own connection and data
-   directories).
-5. Best practices document.
-6. Import of group members; detection of overlapping networks; NetBox IP
+   directories), with the access method of the user who deploys; the
+   passphrase of the SSH key is asked for at deployment and never stored.
+4. Best practices document.
+5. Import of group members; detection of overlapping networks; NetBox IP
    ranges, NetBox services and FQDNs as members.
 
 ## Roadmap

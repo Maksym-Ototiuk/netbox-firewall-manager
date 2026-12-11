@@ -43,7 +43,7 @@ class FirewallObjectAPITestCase(APITestCase, APIViewTestCases.APIViewTestCase):
     create_data = [
         {'name': 'Host 4', 'type': 'address', 'address_type': 'host', 'address': '10.0.0.4/32'},
         {'name': 'Network 5', 'type': 'address', 'address_type': 'network', 'address': '10.5.0.0/16'},
-        {'name': 'Web 6', 'type': 'service', 'service_type': 'tcp-udp', 'tcp_ports': [[80, 80], [443, 443]]},
+        {'name': 'Web 6', 'type': 'service', 'service_type': 'tcp', 'ports': [[80, 80], [443, 443]]},
     ]
     update_data = {
         'description': 'Updated',
@@ -64,14 +64,14 @@ class FirewallObjectAPITestCase(APITestCase, APIViewTestCases.APIViewTestCase):
     def test_host_normalized(self):
         self.add_permissions('netbox_firewall_manager.add_firewallobject')
         data = {'name': 'Range 7', 'type': 'address', 'address_type': 'range',
-                'address': '10.0.0.10/24', 'end_address': '10.0.0.20/24', 'tcp_ports': [[22, 22]]}
+                'address': '10.0.0.10/24', 'end_address': '10.0.0.20/24', 'ports': [[22, 22]]}
         response = self.client.post(self._get_list_url(), data, format='json', **self.header)
         self.assertHttpStatus(response, status.HTTP_201_CREATED)
         obj = FirewallObject.objects.get(name='Range 7')
         # model.clean() normalizations reach the database
         self.assertEqual(str(obj.address), '10.0.0.10/32')
         self.assertEqual(str(obj.end_address), '10.0.0.20/32')
-        self.assertIsNone(obj.tcp_ports)
+        self.assertIsNone(obj.ports)
 
     def test_type_cannot_change(self):
         self.add_permissions('netbox_firewall_manager.change_firewallobject')

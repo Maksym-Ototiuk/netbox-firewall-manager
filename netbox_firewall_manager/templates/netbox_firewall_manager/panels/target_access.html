@@ -1,0 +1,36 @@
+{% extends "ui/panels/_base.html" %}
+{% load i18n %}
+
+{% block panel_content %}
+  <table class="table table-hover attr-table">
+    <tr>
+      <th scope="row">{% trans "Access method" %}</th>
+      <td>
+        {% if access_method %}
+          <a href="{{ access_method.get_absolute_url }}">{{ access_method }}</a>
+          {% if access_selected %}
+            <span class="badge text-bg-blue">{% trans "Selected for this target" %}</span>
+          {% else %}
+            <span class="badge text-bg-secondary">{% trans "Default" %}</span>
+          {% endif %}
+        {% else %}
+          <span class="text-muted">{% trans "None" %}</span>
+        {% endif %}
+      </td>
+    </tr>
+    {% if access_method %}
+      <tr>
+        <th scope="row">{% trans "SSH user" %}</th>
+        <td class="font-monospace">{{ access_method.username }}</td>
+      </tr>
+    {% else %}
+      <tr class="fwm-notice">
+        <th scope="row" class="bg-orange-lt"><i class="mdi mdi-key-alert" aria-hidden="true"></i> {% trans "No access" %}</th>
+        <td class="bg-orange-lt">
+          {% trans "You have no SSH key for this target." %}
+          <a href="{% url 'plugins:netbox_firewall_manager:accessmethod_add' %}?type=ssh-key">{% trans "Add an SSH key" %}</a>
+        </td>
+      </tr>
+    {% endif %}
+  </table>
+{% endblock panel_content %}

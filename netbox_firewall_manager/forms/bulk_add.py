@@ -8,7 +8,12 @@ from utilities.forms.rendering import FieldSet
 from utilities.forms.utils import get_field_value
 from utilities.forms.widgets import HTMXSelect
 
-from ..choices import AddressTypeChoices, BulkServiceProtocolChoices, ObjectTypeChoices
+from ..choices import (
+    PORT_SERVICE_TYPES,
+    AddressTypeChoices,
+    ObjectTypeChoices,
+    ServiceTypeChoices,
+)
 from ..models import FirewallObject, FirewallRole
 
 __all__ = (
@@ -24,6 +29,10 @@ BULK_ADDRESS_TYPES = (
     (AddressTypeChoices.TYPE_HOST, _('Host')),
     (AddressTypeChoices.TYPE_NETWORK, _('Network')),
     (AddressTypeChoices.TYPE_WILDCARD, _('Wildcard')),
+)
+# Services created in bulk hold one port or port range each
+BULK_SERVICE_TYPES = tuple(
+    (value, label) for value, label in ServiceTypeChoices if value in PORT_SERVICE_TYPES
 )
 
 
@@ -61,7 +70,8 @@ class FirewallObjectBulkAddForm(PrimaryModelForm):
         help_text=mark_safe(
             _(
                 'Use <code>{value}</code> for the value of each object, for example '
-                '<code>net-{value}</code> or <code>{protocol}-{value}</code>.'
+                '<code>net-{value}</code> or <code>{protocol}-{value}</code> (protocol: tcp, udp or '
+                'tcp-udp).'
             )
         ),
     )
@@ -82,16 +92,26 @@ class FirewallObjectBulkAddForm(PrimaryModelForm):
         required=False,
         help_text=_('The same mask for all addresses, for example 0.0.255.0'),
     )
-    protocol = forms.ChoiceField(
-        label=_('Protocol'),
-        choices=BulkServiceProtocolChoices,
-        initial=BulkServiceProtocolChoices.PROTOCOL_TCP,
+    service_type = forms.ChoiceField(
+        label=_('Service type'),
+        choices=BULK_SERVICE_TYPES,
+        initial=ServiceTypeChoices.TYPE_TCP,
         required=False,
     )
 
     class Meta:
         model = FirewallObject
-        fields = ('name', 'type', 'role', 'description', 'address_type', 'wildcard_mask', 'owner', 'tags')
+        fields = (
+            'name',
+            'type',
+            'role',
+            'description',
+            'address_type',
+            'wildcard_mask',
+            'service_type',
+            'owner',
+            'tags',
+        )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -104,12 +124,12 @@ class FirewallObjectBulkAddForm(PrimaryModelForm):
                 fields.append('wildcard_mask')
             else:
                 del self.fields['wildcard_mask']
-            del self.fields['protocol']
+            del self.fields['service_type']
             fieldsets.append(FieldSet(*fields, name=_('Address')))
         else:
             del self.fields['address_type']
             del self.fields['wildcard_mask']
-            fieldsets.append(FieldSet('protocol', name=_('Service')))
+            fieldsets.append(FieldSet('service_type', name=_('Service')))
         self.fieldsets = tuple(fieldsets)
 
     def _post_clean(self):

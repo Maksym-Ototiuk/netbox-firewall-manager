@@ -26,7 +26,6 @@ from ..choices import (
     GroupTypeChoices,
     ObjectTypeChoices,
     ServiceTypeChoices,
-    TargetPlatformChoices,
     TechnologyChoices,
 )
 from ..models import (
@@ -102,12 +101,10 @@ class FirewallObjectSerializer(PrimaryModelSerializer):
 
     # Service
     service_type = ChoiceField(choices=ServiceTypeChoices, required=False, allow_blank=True)
-    tcp_ports = IntegerRangeSerializer(many=True, required=False, allow_null=True)
-    udp_ports = IntegerRangeSerializer(many=True, required=False, allow_null=True)
+    ports = IntegerRangeSerializer(many=True, required=False, allow_null=True)
 
     # Target
     technology = ChoiceField(choices=TechnologyChoices, required=False, allow_blank=True)
-    platform = ChoiceField(choices=TargetPlatformChoices, required=False, allow_blank=True)
     device = DeviceSerializer(nested=True, required=False, allow_null=True)
     virtual_machine = VirtualMachineSerializer(nested=True, required=False, allow_null=True)
     ip_address = IPAddressSerializer(nested=True, required=False, allow_null=True)

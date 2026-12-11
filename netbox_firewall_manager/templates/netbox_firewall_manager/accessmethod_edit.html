@@ -1,0 +1,39 @@
+{% extends 'generic/object_edit.html' %}
+{% load i18n %}
+
+{% block tabs %}
+  {# The type of an access method is chosen before any secret is typed, and cannot be changed later #}
+  <ul class="nav nav-tabs">
+    {% if object.pk %}
+      <li class="nav-item">
+        <span class="nav-link active">{% trans "Edit" %}</span>
+      </li>
+    {% else %}
+      <li class="nav-item">
+        <a href="{% url 'plugins:netbox_firewall_manager:accessmethod_add' %}?type=ssh-key" class="nav-link {% if form.method_type == 'ssh-key' %}active{% endif %}">
+          <i class="mdi mdi-key-variant" aria-hidden="true"></i> {% trans "SSH key" %}
+        </a>
+      </li>
+      <li class="nav-item">
+        <a href="{% url 'plugins:netbox_firewall_manager:accessmethod_add' %}?type=api-token" class="nav-link {% if form.method_type == 'api-token' %}active{% endif %}">
+          <i class="mdi mdi-shield-key" aria-hidden="true"></i> {% trans "API token" %}
+        </a>
+      </li>
+    {% endif %}
+  </ul>
+{% endblock tabs %}
+
+{% block pre_form_fields %}
+  {% if encryption_error %}
+    <div class="alert alert-danger" role="alert">
+      <i class="mdi mdi-alert" aria-hidden="true"></i> {{ encryption_error }}
+    </div>
+  {% endif %}
+  <div class="alert alert-info" role="alert">
+    <i class="mdi mdi-lock" aria-hidden="true"></i>
+    {% blocktrans trimmed %}
+      Access methods are personal. The secret is stored encrypted and is never shown again, not even to you.
+      Other users and NetBox administrators can see only that the access method exists.
+    {% endblocktrans %}
+  </div>
+{% endblock pre_form_fields %}

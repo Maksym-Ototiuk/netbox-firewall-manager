@@ -1,18 +1,23 @@
+from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 
 from netbox.ui import attrs, panels
+from netbox.ui.actions import LinkAction
 
 from ..choices import GroupTypeChoices, ObjectTypeChoices
 from ..compliance import compliance_rows
-from ..models import FirewallGroup, FirewallObject
+from ..models import FirewallGroup, FirewallObject, get_access_method
 
 __all__ = (
+    'AccessMethodPanel',
+    'AccessMethodTargetsPanel',
     'CompliancePanel',
     'FirewallGroupPanel',
     'FirewallObjectPanel',
     'FirewallRolePanel',
     'GroupMembersPanel',
     'GroupSummaryPanel',
+    'TargetAccessPanel',
     'UsagePanel',
     'object_usage',
 )
@@ -41,7 +46,7 @@ class TypedAttributesPanel(panels.ObjectAttributesPanel):
     common_attrs = ()
     attrs_by_type = {}
 
-    def get_attr_names(self, obj):
+    def get_attr_names(self, obj, context):
         return (*self.common_attrs, *self.attrs_by_type.get(obj.type, ()))
 
     def get_notices(self, obj, context):
@@ -52,7 +57,7 @@ class TypedAttributesPanel(panels.ObjectAttributesPanel):
         # all objects; select them per object type here instead
         ctx = panels.ObjectPanel.get_context(self, context)
         obj = ctx['object']
-        names = self.get_attr_names(obj)
+        names = self.get_attr_names(obj, context)
         render_context = {
             'perms': ctx['perms'],
             'preferences': context.get('preferences', {}),
@@ -95,7 +100,6 @@ class FirewallObjectPanel(TypedAttributesPanel):
     service = attrs.TextAttr('service_display', label=_('Service'), style='font-monospace')
     # Target
     technology = attrs.ChoiceAttr('technology', label=_('Firewall'))
-    platform = attrs.ChoiceAttr('platform', label=_('Platform'))
     management_address = attrs.TextAttr(
         'management_address', label=_('Management address'), style='font-monospace', copy_button=True
     )
@@ -111,7 +115,6 @@ class FirewallObjectPanel(TypedAttributesPanel):
         ObjectTypeChoices.TYPE_SERVICE: ('service_type', 'service'),
         ObjectTypeChoices.TYPE_TARGET: (
             'technology',
-            'platform',
             'management_address',
             'management_port',
             'device',
@@ -272,3 +275,142 @@ def object_usage(request, obj):
         'usage_groups': list(groups.restrict(request.user, 'view').distinct()),
         'usage_targets': list(targets.restrict(request.user, 'view')),
     }
+
+
+#
+# Access methods
+#
+
+
+class AccessMethodPanel(TypedAttributesPanel):
+    """
+    The attributes of an access method. Users other than the owner (only
+    superusers can open the page) see that the access method exists, not
+    its details.
+    """
+
+    name = attrs.TextAttr('name', label=_('Name'))
+    type = attrs.ChoiceAttr('type', label=_('Type'))
+    user = attrs.TextAttr('user', label=_('User'))
+    description = attrs.TextAttr('description', label=_('Description'))
+    secret = attrs.TextAttr('secret_status', label=_('Secret'))
+    created = attrs.DateTimeAttr('created', label=_('Created'), spec='minutes')
+    last_updated = attrs.DateTimeAttr('last_updated', label=_('Last updated'), spec='minutes')
+    # Owner only
+    username = attrs.TextAttr('username', label=_('Username'), style='font-monospace', copy_button=True)
+    key = attrs.TextAttr('key_display', label=_('Key'))
+    fingerprint = attrs.TextAttr('fingerprint', label=_('Fingerprint'), style='font-monospace', copy_button=True)
+    public_key = attrs.TextAttr(
+        'public_key', label=_('Public key'), style='font-monospace text-break', copy_button=True
+    )
+    has_passphrase = attrs.BooleanAttr('has_passphrase', label=_('Passphrase'))
+    is_default = attrs.BooleanAttr('is_default', label=_('Default'))
+
+    def get_attr_names(self, obj, context):
+        if not obj.is_owned_by(context['request'].user):
+            return ('name', 'type', 'user', 'secret', 'created', 'last_updated')
+        if obj.is_ssh_key:
+            return (
+                'name', 'type', 'description', 'username', 'key', 'fingerprint', 'public_key', 'has_passphrase',
+                'is_default', 'secret', 'created', 'last_updated',
+            )
+        return ('name', 'type', 'description', 'username', 'secret', 'created', 'last_updated')
+
+    def get_notices(self, obj, context):
+        if not obj.is_owned_by(context['request'].user):
+            return [{
+                'level': 'info',
+                'icon': 'mdi-lock',
+                'label': _('Private'),
+                'text': _('Details are visible to the owner only'),
+                'tooltip': _(
+                    'Access methods are personal. Administrators see that an access method exists, but cannot '
+                    'see or change it.'
+                ),
+            }]
+        notices = []
+        if obj.is_ssh_key and not obj.has_passphrase:
+            notices.append({
+                'level': 'warning',
+                'icon': 'mdi-lock-open-alert',
+                'label': _('No passphrase'),
+                'text': _('The key is not protected by a passphrase'),
+                'tooltip': _('Add a passphrase with ssh-keygen -p -f <key file> and upload the key again.'),
+            })
+        if obj.is_ssh_key and not obj.public_key:
+            notices.append({
+                'level': 'info',
+                'icon': 'mdi-key-alert',
+                'label': _('Public key'),
+                'text': _('Unknown for this key format'),
+                'tooltip': _(
+                    'The key is in an encrypted PEM format, which does not show the public key without the '
+                    'passphrase. Convert it to the OpenSSH format with ssh-keygen -p -f <key file> and upload '
+                    'it again to see its public key and fingerprint.'
+                ),
+            })
+        return notices
+
+
+class AccessMethodTargetsPanel(panels.ObjectPanel):
+    """
+    The targets for which the owner selected this access method.
+    """
+
+    template_name = 'netbox_firewall_manager/panels/access_targets.html'
+    title = _('Targets')
+
+    def get_context(self, context):
+        ctx = super().get_context(context)
+        ctx['title'] = self.title
+        ctx['access_targets'] = context.get('access_targets') or []
+        return ctx
+
+    def should_render(self, context):
+        obj = context['object']
+        return obj.is_ssh_key and obj.is_owned_by(context['request'].user)
+
+
+class ObjectLinkAction(LinkAction):
+    """
+    A panel button that links to a view of the object of the page.
+    """
+
+    def get_url(self, context):
+        return reverse(self.view_name, kwargs={'pk': context['object'].pk})
+
+
+class TargetAccessPanel(panels.ObjectPanel):
+    """
+    On the page of a target: the access method the current user uses for
+    it, with a button to change it.
+    """
+
+    template_name = 'netbox_firewall_manager/panels/target_access.html'
+    title = _('My access method')
+    actions = (
+        ObjectLinkAction(
+            'plugins:netbox_firewall_manager:firewallobject_access',
+            label=_('Change'),
+            button_icon='pencil',
+        ),
+    )
+
+    def get_context(self, context):
+        ctx = super().get_context(context)
+        ctx['title'] = self.title
+        obj = ctx['object']
+        user = getattr(ctx.get('request'), 'user', None)
+        if obj is not None and obj.type == ObjectTypeChoices.TYPE_TARGET:
+            ctx['access_method'], ctx['access_selected'] = get_access_method(user, obj)
+        return ctx
+
+    def should_render(self, context):
+        request = context.get('request')
+        obj = context.get('object')
+        return (
+            obj is not None
+            and obj.type == ObjectTypeChoices.TYPE_TARGET
+            and request is not None
+            and request.user.is_authenticated
+        )

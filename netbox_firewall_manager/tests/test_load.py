@@ -12,7 +12,7 @@ class VersionTestCase(SimpleTestCase):
     """
 
     def test_version(self):
-        assert __version__ == '0.1.0'
+        assert __version__ == '0.2.0'
 
 
 class NavigationTestCase(SimpleTestCase):
@@ -25,9 +25,11 @@ class NavigationTestCase(SimpleTestCase):
             [
                 'plugins:netbox_firewall_manager:firewallobject_list',
                 'plugins:netbox_firewall_manager:firewallgroup_list',
+                'plugins:netbox_firewall_manager:accessmethod_list',
                 'plugins:netbox_firewall_manager:firewallrole_list',
             ],
         )
+        self.assertEqual([str(group.label) for group in menu.groups], ['Objects & Groups', 'Access', 'Settings'])
 
 
 class AppTest(APITestCase):

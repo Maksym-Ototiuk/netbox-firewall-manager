@@ -10,10 +10,10 @@ from ipam.fields import IPAddressField
 from netbox.models import PrimaryModel
 
 from ..choices import (
+    PORT_SERVICE_TYPES,
     AddressTypeChoices,
     ObjectTypeChoices,
     ServiceTypeChoices,
-    TargetPlatformChoices,
     TechnologyChoices,
 )
 from ..utils import (
@@ -37,15 +37,13 @@ __all__ = (
 ADDRESS_FIELDS = ('address_type', 'address', 'end_address', 'wildcard_mask')
 SERVICE_FIELDS = (
     'service_type',
-    'tcp_ports',
-    'udp_ports',
+    'ports',
     'icmp_type',
     'icmp_code',
     'ip_protocol',
 )
 TARGET_FIELDS = (
     'technology',
-    'platform',
     'device',
     'virtual_machine',
     'ip_address',
@@ -82,8 +80,8 @@ class FirewallObject(PrimaryModel):
     An object of the firewall object catalog that does not exist in NetBox:
 
     - address: a host, a network, a range or an address with a wildcard mask;
-    - service: TCP/UDP port lists, ICMP/ICMPv6 type and code, or an IP
-      protocol number;
+    - service: TCP, UDP or TCP/UDP ports, ICMP/ICMPv6 type and code, or an
+      IP protocol number;
     - target: a host on which policies are installed.
     """
 
@@ -143,17 +141,12 @@ class FirewallObject(PrimaryModel):
         choices=ServiceTypeChoices,
         blank=True,
     )
-    tcp_ports = ArrayField(
+    ports = ArrayField(
         base_field=IntegerRangeField(),
-        verbose_name=_('TCP ports'),
+        verbose_name=_('ports'),
         blank=True,
         null=True,
-    )
-    udp_ports = ArrayField(
-        base_field=IntegerRangeField(),
-        verbose_name=_('UDP ports'),
-        blank=True,
-        null=True,
+        help_text=_('Ports and port ranges of a TCP, UDP or TCP/UDP service'),
     )
     icmp_type = models.PositiveSmallIntegerField(
         verbose_name=_('ICMP type'),
@@ -183,12 +176,6 @@ class FirewallObject(PrimaryModel):
         choices=TechnologyChoices,
         blank=True,
         help_text=_('Firewall that manages the rules on the target'),
-    )
-    platform = models.CharField(
-        verbose_name=_('platform'),
-        max_length=30,
-        choices=TargetPlatformChoices,
-        blank=True,
     )
     device = models.ForeignKey(
         to='dcim.Device',
@@ -240,7 +227,6 @@ class FirewallObject(PrimaryModel):
         'wildcard_mask',
         'service_type',
         'technology',
-        'platform',
         'management_port',
     )
 
@@ -276,7 +262,7 @@ class FirewallObject(PrimaryModel):
             for field in fields:
                 if field in ('device', 'virtual_machine', 'ip_address', 'address_object'):
                     setattr(self, field, None)
-                elif field in ('address_type', 'service_type', 'technology', 'platform'):
+                elif field in ('address_type', 'service_type', 'technology'):
                     setattr(self, field, '')
                 else:
                     setattr(self, field, None)
@@ -372,33 +358,30 @@ class FirewallObject(PrimaryModel):
     def _clean_service(self):
         if not self.service_type:
             raise ValidationError({'service_type': _('Select the service type.')})
-        cleaners = {
-            ServiceTypeChoices.TYPE_TCP_UDP: self._clean_ports,
-            ServiceTypeChoices.TYPE_ICMP: self._clean_icmp,
-            ServiceTypeChoices.TYPE_ICMPV6: self._clean_icmp,
-            ServiceTypeChoices.TYPE_IP: self._clean_ip_protocol,
-        }
-        cleaners[self.service_type]()
+        if self.service_type in PORT_SERVICE_TYPES:
+            self._clean_ports()
+        elif self.service_type in (ServiceTypeChoices.TYPE_ICMP, ServiceTypeChoices.TYPE_ICMPV6):
+            self._clean_icmp()
+        elif self.service_type == ServiceTypeChoices.TYPE_IP:
+            self._clean_ip_protocol()
 
-        # Empty port lists are stored as NULL
-        self.tcp_ports = self.tcp_ports or None
-        self.udp_ports = self.udp_ports or None
+        # An empty port list is stored as NULL
+        self.ports = self.ports or None
 
     def _clean_ports(self):
-        if not self.tcp_ports and not self.udp_ports:
-            raise ValidationError(_('Enter TCP ports, UDP ports or both.'))
-        for field in ('tcp_ports', 'udp_ports'):
-            for lower, upper in port_range_bounds(getattr(self, field)):
-                if lower < PORT_MIN or upper > PORT_MAX or lower > upper:
-                    raise ValidationError({
-                        field: _('Ports must be between {min} and {max}.').format(min=PORT_MIN, max=PORT_MAX),
-                    })
+        if not self.ports:
+            raise ValidationError({'ports': _('Enter the ports.')})
+        for lower, upper in port_range_bounds(self.ports):
+            if lower < PORT_MIN or upper > PORT_MAX or lower > upper:
+                raise ValidationError({
+                    'ports': _('Ports must be between {min} and {max}.').format(min=PORT_MIN, max=PORT_MAX),
+                })
         self.icmp_type = self.icmp_code = self.ip_protocol = None
 
     def _clean_icmp(self):
         if self.icmp_code is not None and self.icmp_type is None:
             raise ValidationError({'icmp_code': _('An ICMP code requires an ICMP type.')})
-        self.tcp_ports = self.udp_ports = None
+        self.ports = None
         self.ip_protocol = None
 
     def _clean_ip_protocol(self):
@@ -406,9 +389,9 @@ class FirewallObject(PrimaryModel):
             raise ValidationError({'ip_protocol': _('Enter the IP protocol number.')})
         if self.ip_protocol in (1, 6, 17, 58):
             raise ValidationError({
-                'ip_protocol': _('Use the service type TCP/UDP, ICMP or ICMPv6 for this protocol.'),
+                'ip_protocol': _('Use the service type TCP, UDP, ICMP or ICMPv6 for this protocol.'),
             })
-        self.tcp_ports = self.udp_ports = None
+        self.ports = None
         self.icmp_type = self.icmp_code = None
 
     def _clean_target(self):
@@ -481,9 +464,9 @@ class FirewallObject(PrimaryModel):
         if self.type != ObjectTypeChoices.TYPE_SERVICE:
             return []
         entries = []
-        if self.service_type == ServiceTypeChoices.TYPE_TCP_UDP:
-            for protocol, ranges in (('tcp', self.tcp_ports), ('udp', self.udp_ports)):
-                for lower, upper in port_range_bounds(ranges):
+        if self.service_type in PORT_SERVICE_TYPES:
+            for protocol in PORT_SERVICE_TYPES[self.service_type]:
+                for lower, upper in port_range_bounds(self.ports):
                     port = str(lower) if lower == upper else f'{lower}-{upper}'
                     entries.append(f'{protocol}/{port}')
         elif self.service_type in (ServiceTypeChoices.TYPE_ICMP, ServiceTypeChoices.TYPE_ICMPV6):
@@ -501,13 +484,8 @@ class FirewallObject(PrimaryModel):
     def service_display(self):
         if self.type != ObjectTypeChoices.TYPE_SERVICE:
             return ''
-        if self.service_type == ServiceTypeChoices.TYPE_TCP_UDP:
-            parts = []
-            if self.tcp_ports:
-                parts.append(f'TCP {format_port_ranges(self.tcp_ports)}')
-            if self.udp_ports:
-                parts.append(f'UDP {format_port_ranges(self.udp_ports)}')
-            return '; '.join(parts)
+        if self.service_type in PORT_SERVICE_TYPES:
+            return f'{self.get_service_type_display()} {format_port_ranges(self.ports or [])}'.strip()
         if self.service_type in (ServiceTypeChoices.TYPE_ICMP, ServiceTypeChoices.TYPE_ICMPV6):
             label = 'ICMP' if self.service_type == ServiceTypeChoices.TYPE_ICMP else 'ICMPv6'
             if self.icmp_type is None:

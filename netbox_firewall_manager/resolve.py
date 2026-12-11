@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from django.utils.translation import gettext_lazy as _
 
 from .choices import (
+    PORT_SERVICE_TYPES,
     AddressTypeChoices,
     GroupTypeChoices,
     ObjectTypeChoices,
@@ -419,11 +420,8 @@ def _resolve_leaf_member(member, kind, obj, families, result):
 
 def _service_protocols(obj):
     protocols = set()
-    if obj.service_type == ServiceTypeChoices.TYPE_TCP_UDP:
-        if obj.tcp_ports:
-            protocols.add(('tcp', None))
-        if obj.udp_ports:
-            protocols.add(('udp', None))
+    if obj.service_type in PORT_SERVICE_TYPES:
+        protocols.update((protocol, None) for protocol in PORT_SERVICE_TYPES[obj.service_type])
     elif obj.service_type == ServiceTypeChoices.TYPE_ICMP:
         protocols.add(('icmp', None))
     elif obj.service_type == ServiceTypeChoices.TYPE_ICMPV6:

@@ -45,7 +45,6 @@ class FirewallObjectFilter(PrimaryModelFilter):
     icmp_code: IntegerLookup | None = strawberry_django.filter_field()
     ip_protocol: IntegerLookup | None = strawberry_django.filter_field()
     technology: StrFilterLookup | None = strawberry_django.filter_field()
-    platform: StrFilterLookup | None = strawberry_django.filter_field()
     device_id: ID | None = strawberry_django.filter_field()
     virtual_machine_id: ID | None = strawberry_django.filter_field()
     ip_address_id: ID | None = strawberry_django.filter_field()

@@ -9,20 +9,28 @@ from netbox.filtersets import (
     OrganizationalModelFilterSet,
     PrimaryModelFilterSet,
 )
+from users.models import User
 from utilities.filtersets import register_filterset
 from virtualization.models import VirtualMachine, VMInterface
 
 from .choices import (
+    AccessMethodTypeChoices,
     AddressTypeChoices,
     GroupTypeChoices,
     ObjectTypeChoices,
     ServiceTypeChoices,
-    TargetPlatformChoices,
     TechnologyChoices,
 )
-from .models import FirewallGroup, FirewallGroupMember, FirewallObject, FirewallRole
+from .models import (
+    AccessMethod,
+    FirewallGroup,
+    FirewallGroupMember,
+    FirewallObject,
+    FirewallRole,
+)
 
 __all__ = (
+    'AccessMethodFilterSet',
     'FirewallGroupFilterSet',
     'FirewallGroupMemberFilterSet',
     'FirewallObjectFilterSet',
@@ -60,9 +68,6 @@ class FirewallObjectFilterSet(PrimaryModelFilterSet):
     )
     technology = django_filters.MultipleChoiceFilter(
         choices=TechnologyChoices,
-    )
-    platform = django_filters.MultipleChoiceFilter(
-        choices=TargetPlatformChoices,
     )
     device_id = django_filters.ModelMultipleChoiceFilter(
         queryset=Device.objects.all(),
@@ -218,3 +223,35 @@ class FirewallGroupMemberFilterSet(ChangeLoggedModelFilterSet):
         if not value.strip():
             return queryset
         return queryset.filter(group__name__icontains=value)
+
+
+@register_filterset
+class AccessMethodFilterSet(ChangeLoggedModelFilterSet):
+    """
+    Filters of access methods. The fields only the owner may see (user name,
+    key details) cannot be filtered on: a filter would reveal them to the
+    superusers who see the list.
+    """
+
+    type = django_filters.MultipleChoiceFilter(
+        choices=AccessMethodTypeChoices,
+    )
+    user_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=User.objects.all(),
+        label=_('User (ID)'),
+    )
+    user = django_filters.ModelMultipleChoiceFilter(
+        field_name='user__username',
+        queryset=User.objects.all(),
+        to_field_name='username',
+        label=_('User (name)'),
+    )
+
+    class Meta:
+        model = AccessMethod
+        fields = ('id', 'name', 'is_default', 'description')
+
+    def search(self, queryset, name, value):
+        if not value.strip():
+            return queryset
+        return queryset.filter(Q(name__icontains=value) | Q(description__icontains=value))

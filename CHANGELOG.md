@@ -4,6 +4,41 @@ All notable changes to netbox-firewall-manager. The versions follow
 [semantic versioning](https://semver.org/). Until version 1.0 the database
 schema can change without a migration path (see the README, *Upgrading*).
 
+## 0.2.0 (unreleased)
+
+The database schema changed: remove the tables of 0.1.0 with
+`manage.py migrate netbox_firewall_manager zero` before upgrading (see the
+README, *Upgrading*). The data of the plugin is lost.
+
+### Added
+
+- Access methods: personal SSH keys and API tokens, encrypted at rest with
+  the key from the new setting `encryption_key`. Only the owner sees their
+  details; superusers see that they exist and can delete (revoke) them
+  (setting `superusers_can_revoke_access_methods`). SSH keys must have a
+  passphrase (setting `require_ssh_key_passphrase`).
+- Choice of the SSH key per target: a default key, keys selected for
+  targets in the key form, and the panel *My access method* on target pages.
+- Command `manage.py firewall_manager_reencrypt` to change the encryption
+  key.
+- Default address group *Internet* (any IPv4 and IPv6 address except
+  private, special-purpose and reserved networks) with its address objects,
+  created with the plugin tables (setting `create_default_objects`).
+- *Bulk Create* buttons in the menu and on the object list.
+
+### Changed
+
+- Service types TCP, UDP and TCP/UDP, each with one list of ports (field
+  `ports`), instead of a TCP/UDP service with separate TCP and UDP port
+  lists (`tcp_ports`, `udp_ports`).
+- Bulk create of services: the service type (TCP, UDP or TCP/UDP) replaces
+  the protocol.
+- Menu: the section *Organization* is now *Settings*; new section *Access*.
+
+### Removed
+
+- The platform of targets.
+
 ## 0.1.0 (2026-12-11)
 
 ### Added

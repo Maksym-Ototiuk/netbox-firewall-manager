@@ -1,0 +1,26 @@
+{% extends 'generic/object_edit.html' %}
+{% load i18n %}
+
+{% block title %}
+  {% blocktrans trimmed with target=object %}
+    Access method for {{ target }}
+  {% endblocktrans %}
+{% endblock title %}
+
+{% block tabs %}
+  <ul class="nav nav-tabs">
+    <li class="nav-item">
+      <span class="nav-link active">{% trans "Access method" %}</span>
+    </li>
+  </ul>
+{% endblock tabs %}
+
+{% block pre_form_fields %}
+  <div class="alert alert-info" role="alert">
+    <i class="mdi mdi-information-outline" aria-hidden="true"></i>
+    {% blocktrans trimmed %}
+      Select which of your SSH keys you use for this target. Other users select their own.
+    {% endblocktrans %}
+    <a href="{% url 'plugins:netbox_firewall_manager:accessmethod_list' %}">{% trans "Your access methods" %}</a>
+  </div>
+{% endblock pre_form_fields %}

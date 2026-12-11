@@ -46,5 +46,14 @@ PLUGINS = [
     'netbox_firewall_manager',
 ]
 
+PLUGINS_CONFIG = {
+    'netbox_firewall_manager': {
+        # A test key; never use it in production
+        'encryption_key': 'test-key-0123456789abcdefghijklmnopqrstuvwxyz',
+        # The tests expect empty tables; the default objects have tests of their own
+        'create_default_objects': False,
+    },
+}
+
 # Allows `makemigrations` (NetBox blocks it outside developer mode); set NETBOX_DEVELOPER=1
 DEVELOPER = os.environ.get('NETBOX_DEVELOPER') == '1'

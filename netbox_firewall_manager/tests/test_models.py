@@ -1,5 +1,6 @@
 import netaddr
 from django.core.exceptions import ValidationError
+from django.db.backends.postgresql.psycopg_any import NumericRange
 from django.db.models import ProtectedError
 from django.test import TestCase
 
@@ -52,9 +53,9 @@ class AddressObjectTestCase(TestCase):
 
     def test_fields_of_other_types_cleared(self):
         obj = make_address(
-            'Host', netaddr.IPNetwork('10.0.0.1/32'), tcp_ports=parse_port_ranges('80'), technology='ufw',
+            'Host', netaddr.IPNetwork('10.0.0.1/32'), ports=parse_port_ranges('80'), technology='ufw',
         )
-        self.assertIsNone(obj.tcp_ports)
+        self.assertIsNone(obj.ports)
         self.assertEqual(obj.technology, '')
 
     def test_unique_name_case_insensitive(self):
@@ -65,19 +66,36 @@ class AddressObjectTestCase(TestCase):
 
 class ServiceObjectTestCase(TestCase):
 
-    def test_tcp_udp(self):
-        obj = make_service('Web', tcp_ports=parse_port_ranges('80,443'), udp_ports=parse_port_ranges('443'))
-        self.assertEqual(obj.service_entries, ['tcp/80', 'tcp/443', 'udp/443'])
+    def test_tcp(self):
+        obj = make_service('Web', ports=parse_port_ranges('80,443'))
+        self.assertEqual(obj.service_entries, ['tcp/80', 'tcp/443'])
+        self.assertEqual(obj.service_display, 'TCP 80,443')
         self.assertTrue(obj.is_multi_entry_service)
+
+    def test_udp(self):
+        obj = make_service('DNS', service_type='udp', ports=parse_port_ranges('53'))
+        self.assertEqual(obj.service_entries, ['udp/53'])
+        self.assertEqual(obj.service_display, 'UDP 53')
+        self.assertFalse(obj.is_multi_entry_service)
+
+    def test_tcp_udp(self):
+        obj = make_service('DNS both', service_type='tcp-udp', ports=parse_port_ranges('53,8000-8100'))
+        self.assertEqual(obj.service_entries, ['tcp/53', 'tcp/8000-8100', 'udp/53', 'udp/8000-8100'])
+        self.assertEqual(obj.service_display, 'TCP/UDP 53,8000-8100')
+        self.assertTrue(obj.is_multi_entry_service)
+
+    def test_ports_out_of_range(self):
+        with self.assertRaises(ValidationError):
+            make_service('Too high', ports=[NumericRange(80, 70000, bounds='[)')])
 
     def test_ports_required(self):
         with self.assertRaises(ValidationError):
             make_service('Empty')
 
     def test_icmp(self):
-        obj = make_service('Echo', service_type='icmp', icmp_type=8, icmp_code=0, tcp_ports=parse_port_ranges('80'))
+        obj = make_service('Echo', service_type='icmp', icmp_type=8, icmp_code=0, ports=parse_port_ranges('80'))
         self.assertEqual(obj.service_entries, ['icmp/8/0'])
-        self.assertIsNone(obj.tcp_ports)
+        self.assertIsNone(obj.ports)
         with self.assertRaises(ValidationError):
             make_service('Code only', service_type='icmp', icmp_code=0)
 
@@ -125,7 +143,7 @@ class GroupTestCase(TestCase):
 
     def test_excluded_only_in_address_groups(self):
         group = make_group('Services', type='service')
-        service = make_service('Web', tcp_ports=parse_port_ranges('80'))
+        service = make_service('Web', ports=parse_port_ranges('80'))
         with self.assertRaises(ValidationError):
             add_member(group, excluded=True, member_object=service)
 

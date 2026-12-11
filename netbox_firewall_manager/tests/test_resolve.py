@@ -158,7 +158,11 @@ class RecalculationTestCase(TestCase):
     def test_service_group_compliance(self):
         with self.captureOnCommitCallbacks(execute=True):
             group = make_group('Services', type='service')
-            add_member(group, member_object=make_service('Web', tcp_ports=parse_port_ranges('80,443')))
+            add_member(group, member_object=make_service('Web', ports=parse_port_ranges('80,443')))
+            add_member(
+                group,
+                member_object=make_service('DNS', service_type='tcp-udp', ports=parse_port_ranges('53')),
+            )
             add_member(group, member_object=make_service('GRE', service_type='ip', ip_protocol=47))
         self.assertTrue(self.refresh(group).compliant_ufw)
 

@@ -50,8 +50,7 @@ class FirewallObjectType(PrimaryObjectType):
     wildcard_mask: str | None
 
     # Service (port ranges are half-open, as stored in the database)
-    tcp_ports: list[str] | None
-    udp_ports: list[str] | None
+    ports: list[str] | None
 
     # Target
     device: Annotated['DeviceType', strawberry.lazy('dcim.graphql.types')] | None

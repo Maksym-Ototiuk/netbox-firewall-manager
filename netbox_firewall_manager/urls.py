@@ -13,4 +13,6 @@ urlpatterns = (
     path('objects/<int:pk>/', include(get_model_urls('netbox_firewall_manager', 'firewallobject'))),
     path('groups/', include(get_model_urls('netbox_firewall_manager', 'firewallgroup', detail=False))),
     path('groups/<int:pk>/', include(get_model_urls('netbox_firewall_manager', 'firewallgroup'))),
+    path('access-methods/', include(get_model_urls('netbox_firewall_manager', 'accessmethod', detail=False))),
+    path('access-methods/<int:pk>/', include(get_model_urls('netbox_firewall_manager', 'accessmethod'))),
 )

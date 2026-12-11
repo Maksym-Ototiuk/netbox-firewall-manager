@@ -14,7 +14,6 @@ from ..choices import (
     GroupTypeChoices,
     ObjectTypeChoices,
     ServiceTypeChoices,
-    TargetPlatformChoices,
     TechnologyChoices,
 )
 from ..models import FirewallGroup, FirewallObject, FirewallRole
@@ -50,7 +49,7 @@ class FirewallObjectFilterForm(PrimaryModelFilterSetForm):
         FieldSet('type', 'role_id', 'is_used', name=_('Attributes')),
         FieldSet('address_type', name=_('Address')),
         FieldSet('service_type', name=_('Service')),
-        FieldSet('technology', 'platform', name=_('Target')),
+        FieldSet('technology', name=_('Target')),
         FieldSet('owner_group_id', 'owner_id', name=_('Ownership')),
     )
     type = forms.MultipleChoiceField(
@@ -77,11 +76,6 @@ class FirewallObjectFilterForm(PrimaryModelFilterSetForm):
     technology = forms.MultipleChoiceField(
         label=_('Firewall'),
         choices=TechnologyChoices,
-        required=False,
-    )
-    platform = forms.MultipleChoiceField(
-        label=_('Platform'),
-        choices=TargetPlatformChoices,
         required=False,
     )
     tag = TagFilterField(model)

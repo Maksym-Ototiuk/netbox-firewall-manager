@@ -12,7 +12,6 @@ from ..choices import (
     GroupTypeChoices,
     ObjectTypeChoices,
     ServiceTypeChoices,
-    TargetPlatformChoices,
     TechnologyChoices,
 )
 from ..models import (
@@ -77,27 +76,17 @@ class FirewallObjectImportForm(PrimaryModelImportForm):
         label=_('Service type'),
         choices=ServiceTypeChoices,
         required=False,
-        help_text=_('Services: tcp-udp, icmp, icmpv6 or ip'),
+        help_text=_('Services: tcp, udp, tcp-udp, icmp, icmpv6 or ip'),
     )
-    tcp_ports = PortRangesField(
-        label=_('TCP ports'),
-        help_text=_('Services: TCP ports and ranges, for example "80,443,8000-8100"'),
-    )
-    udp_ports = PortRangesField(
-        label=_('UDP ports'),
-        help_text=_('Services: UDP ports and ranges'),
+    ports = PortRangesField(
+        label=_('Ports'),
+        help_text=_('Services tcp, udp and tcp-udp: ports and ranges, for example "80,443,8000-8100"'),
     )
     technology = CSVChoiceField(
         label=_('Firewall'),
         choices=TechnologyChoices,
         required=False,
         help_text=_('Targets: ufw or nftables'),
-    )
-    platform = CSVChoiceField(
-        label=_('Platform'),
-        choices=TargetPlatformChoices,
-        required=False,
-        help_text=_('Targets: ubuntu-24.04 or ubuntu-26.04'),
     )
     device = CSVModelChoiceField(
         label=_('Device'),

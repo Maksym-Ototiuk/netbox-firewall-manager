@@ -38,8 +38,8 @@ COMPLIANCE_CRITERIA = {
             'no address ranges and no excluded members (except).'
         ),
         GroupTypeChoices.TYPE_SERVICE: _(
-            'Compliant when the group and its nested groups contain only TCP/UDP services and the '
-            'IP protocols ESP, AH, GRE, IGMP and IPv6. UFW cannot filter ICMP.'
+            'Compliant when the group and its nested groups contain only TCP, UDP and TCP/UDP '
+            'services and the IP protocols ESP, AH, GRE, IGMP and IPv6. UFW cannot filter ICMP.'
         ),
         GroupTypeChoices.TYPE_TARGET: _(
             'Compliant when all targets of the group and its nested groups use UFW.'
@@ -51,7 +51,7 @@ COMPLIANCE_CRITERIA = {
             'excluded members.'
         ),
         GroupTypeChoices.TYPE_SERVICE: _(
-            'Always compliant: nftables supports TCP/UDP ports, ICMP and ICMPv6 types and codes, '
+            'Always compliant: nftables supports TCP and UDP ports, ICMP and ICMPv6 types and codes, '
             'and all IP protocols.'
         ),
         GroupTypeChoices.TYPE_TARGET: _(

@@ -1,0 +1,21 @@
+{% extends "ui/panels/_base.html" %}
+{% load i18n %}
+
+{% block panel_content %}
+  <ul class="list-group list-group-flush" role="presentation">
+    {% for target in access_targets %}
+      <a href="{{ target.get_absolute_url }}" class="list-group-item list-group-item-action d-flex justify-content-between">
+        <span>{{ target }}</span>
+        <span class="text-muted font-monospace">{{ target.target_display }}</span>
+      </a>
+    {% empty %}
+      <span class="list-group-item text-muted">
+        {% if object.is_default %}
+          {% trans "No target selected: this key is your default, used for all targets without another access method." %}
+        {% else %}
+          {% trans "None" %}
+        {% endif %}
+      </span>
+    {% endfor %}
+  </ul>
+{% endblock panel_content %}
