@@ -1,0 +1,28 @@
+{% extends "ui/panels/_base.html" %}
+{% load i18n %}
+
+{% block panel_content %}
+  <table class="table table-hover attr-table">
+    {% for attr in attrs %}
+      <tr>
+        <th scope="row">{{ attr.label }}</th>
+        <td>
+          <div class="d-flex justify-content-between align-items-start">{{ attr.value }}</div>
+        </td>
+      </tr>
+    {% endfor %}
+    {# Notices: rows that appear only when their condition is met #}
+    {% for notice in notices %}
+      <tr class="fwm-notice fwm-notice-{{ notice.level }}">
+        <th scope="row" class="{{ notice.css }}">
+          <i class="mdi {{ notice.icon }}" aria-hidden="true"></i> {{ notice.label }}
+        </th>
+        <td class="{{ notice.css }}">
+          <span data-bs-toggle="tooltip" title="{{ notice.tooltip }}">
+            {{ notice.text }} <i class="mdi mdi-help-circle-outline" aria-hidden="true"></i>
+          </span>
+        </td>
+      </tr>
+    {% endfor %}
+  </table>
+{% endblock panel_content %}

@@ -1,0 +1,2 @@
+recursive-include netbox_firewall_manager/templates *.html
+include netbox_firewall_manager/tests/query_counts.json

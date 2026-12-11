@@ -1,0 +1,15 @@
+# Local notes for Claude Code (Russian), not part of the repository
+CLAUDE.md
+
+build/
+dist/
+*.egg-info/
+__pycache__/
+*.pyc
+*.swp
+.DS_Store
+.idea
+.vscode
+.coverage
+.pytest_cache/
+.ruff_cache/

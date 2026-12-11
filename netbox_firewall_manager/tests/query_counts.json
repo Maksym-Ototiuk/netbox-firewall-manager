@@ -1,0 +1,9 @@
+{
+  "firewallgroup:api_list_objects": 12,
+  "firewallgroup:list_objects_with_permission": 16,
+  "firewallgroupmember:api_list_objects": 11,
+  "firewallobject:api_list_objects": 12,
+  "firewallobject:list_objects_with_permission": 16,
+  "firewallrole:api_list_objects": 12,
+  "firewallrole:list_objects_with_permission": 16
+}

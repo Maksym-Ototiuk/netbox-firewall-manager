@@ -1,0 +1,77 @@
+"""
+Compliance of groups (and later policies) with firewall technologies.
+
+A group is compliant with a technology when the firewall can express its
+content. The criteria are shown as tooltips in the web interface.
+"""
+
+from django.utils.translation import gettext_lazy as _
+
+from .choices import GroupTypeChoices, TechnologyChoices
+
+__all__ = (
+    'COMPLIANCE_CRITERIA',
+    'COMPLIANCE_FIELDS',
+    'UFW_IP_PROTOCOLS',
+    'compliance_rows',
+)
+
+# Model field of FirewallGroup that stores the compliance with a technology
+COMPLIANCE_FIELDS = {
+    TechnologyChoices.TECHNOLOGY_UFW: 'compliant_ufw',
+    TechnologyChoices.TECHNOLOGY_NFTABLES: 'compliant_nftables',
+}
+
+# IP protocols (other than TCP and UDP) that UFW accepts as `proto`
+UFW_IP_PROTOCOLS = {
+    2: 'IGMP',
+    41: 'IPv6',
+    47: 'GRE',
+    50: 'ESP',
+    51: 'AH',
+}
+
+COMPLIANCE_CRITERIA = {
+    TechnologyChoices.TECHNOLOGY_UFW: {
+        GroupTypeChoices.TYPE_ADDRESS: _(
+            'Compliant when the group and its nested groups contain no wildcard addresses, '
+            'no address ranges and no excluded members (except).'
+        ),
+        GroupTypeChoices.TYPE_SERVICE: _(
+            'Compliant when the group and its nested groups contain only TCP/UDP services and the '
+            'IP protocols ESP, AH, GRE, IGMP and IPv6. UFW cannot filter ICMP.'
+        ),
+        GroupTypeChoices.TYPE_TARGET: _(
+            'Compliant when all targets of the group and its nested groups use UFW.'
+        ),
+    },
+    TechnologyChoices.TECHNOLOGY_NFTABLES: {
+        GroupTypeChoices.TYPE_ADDRESS: _(
+            'Always compliant: nftables supports hosts, networks, ranges, wildcard masks and '
+            'excluded members.'
+        ),
+        GroupTypeChoices.TYPE_SERVICE: _(
+            'Always compliant: nftables supports TCP/UDP ports, ICMP and ICMPv6 types and codes, '
+            'and all IP protocols.'
+        ),
+        GroupTypeChoices.TYPE_TARGET: _(
+            'Compliant when all targets of the group and its nested groups use nftables.'
+        ),
+    },
+}
+
+
+def compliance_rows(group):
+    """
+    One row per technology for the compliance panel of a group: label,
+    compliant (bool) and the criteria.
+    """
+    return [
+        {
+            'technology': value,
+            'label': label,
+            'compliant': getattr(group, COMPLIANCE_FIELDS[value]),
+            'criteria': COMPLIANCE_CRITERIA[value].get(group.type, ''),
+        }
+        for value, label in TechnologyChoices
+    ]

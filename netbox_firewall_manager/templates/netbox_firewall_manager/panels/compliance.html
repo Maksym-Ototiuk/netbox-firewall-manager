@@ -1,0 +1,23 @@
+{% extends "ui/panels/_base.html" %}
+{% load i18n %}
+
+{% block panel_content %}
+  <table class="table table-hover attr-table">
+    {% for row in rows %}
+      <tr>
+        <th scope="row">
+          <span data-bs-toggle="tooltip" title="{{ row.criteria }}">
+            {{ row.label }} <i class="mdi mdi-help-circle-outline text-muted" aria-hidden="true"></i>
+          </span>
+        </th>
+        <td>
+          {% if row.compliant %}
+            <i class="mdi mdi-check-bold text-success" aria-hidden="true"></i> {% trans "Compliant" %}
+          {% else %}
+            <i class="mdi mdi-close-thick text-danger" aria-hidden="true"></i> {% trans "Not compliant" %}
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+  </table>
+{% endblock panel_content %}

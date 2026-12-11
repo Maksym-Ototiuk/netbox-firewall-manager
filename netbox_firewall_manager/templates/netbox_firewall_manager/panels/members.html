@@ -1,0 +1,56 @@
+{% extends "ui/panels/_base.html" %}
+{% load i18n %}
+
+{% block panel_content %}
+  <div class="table-responsive">
+    <table class="table table-hover">
+      <thead>
+        <tr>
+          <th scope="col">{% trans "Type" %}</th>
+          <th scope="col">{% trans "Name" %}</th>
+          <th scope="col">{% trans "IP / subnet / value" %}</th>
+          <th scope="col">{% trans "Excluded" %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for member in members %}
+          {% with warning=member.warning %}
+            <tr{% if warning %} class="fwm-member-warning"{% endif %}>
+              <td{% if warning %} class="bg-red-lt"{% endif %}>
+                {% if warning %}
+                  <span data-bs-toggle="tooltip" title="{{ warning }}">
+                    <i class="mdi mdi-alert text-danger" aria-hidden="true"></i>
+                  </span>
+                {% endif %}
+                {{ member.type_label }}
+              </td>
+              <td{% if warning %} class="bg-red-lt"{% endif %}>
+                <a href="{{ member.obj.get_absolute_url }}">{{ member.name }}</a>
+              </td>
+              <td{% if warning %} class="bg-red-lt"{% endif %}>
+                {% if member.kind == 'member_group' %}
+                  {% blocktrans count counter=member.entries|length trimmed %}
+                    {{ counter }} value
+                  {% plural %}
+                    {{ counter }} values
+                  {% endblocktrans %}
+                {% elif warning %}
+                  <span data-bs-toggle="tooltip" title="{{ warning }}">{{ warning }}</span>
+                {% else %}
+                  <span class="font-monospace">
+                    {% for entry in member.entries|slice:":10" %}{{ entry.label }}{% if not forloop.last %}, {% endif %}{% endfor %}{% if member.entries|length > 10 %}, … (+{{ member.entries|length|add:"-10" }}){% endif %}
+                  </span>
+                {% endif %}
+              </td>
+              <td{% if warning %} class="bg-red-lt"{% endif %}>{% checkmark member.excluded show_false=False %}</td>
+            </tr>
+          {% endwith %}
+        {% empty %}
+          <tr>
+            <td colspan="4" class="text-muted">{% trans "This group has no members." %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endblock panel_content %}

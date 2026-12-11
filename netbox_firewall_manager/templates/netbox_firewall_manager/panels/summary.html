@@ -1,0 +1,44 @@
+{% extends "ui/panels/_base.html" %}
+{% load i18n %}
+
+{% block panel_content %}
+  {% blocktrans asvar summary_help trimmed %}
+    Direct members / {{ value_label }} they resolve to. The second number counts the values the
+    members pass on to this group: nested groups are expanded, a device gives its primary IPv4 and
+    IPv6 addresses, an interface all its IP addresses, and the IPv4/IPv6 filter of this group and
+    of the groups between is applied.
+  {% endblocktrans %}
+  <table class="table table-hover attr-table">
+    <thead>
+      <tr>
+        <th scope="col">{% trans "Members" %}</th>
+        <th scope="col" class="text-end">
+          <span data-bs-toggle="tooltip" title="{{ summary_help }}">
+            {% trans "Direct" %} / {{ value_label|capfirst }}
+            <i class="mdi mdi-help-circle-outline text-muted" aria-hidden="true"></i>
+          </span>
+        </th>
+      </tr>
+    </thead>
+    {% for row in rows %}
+      <tr{% if row.excluded %} class="text-muted"{% endif %}>
+        <th scope="row">{{ row.label }}</th>
+        <td class="text-end">
+          <span data-bs-toggle="tooltip" title="{{ summary_help }}">{{ row.direct }} / {{ row.resolved }}</span>
+        </td>
+      </tr>
+    {% empty %}
+      <tr>
+        <td colspan="2" class="text-muted">{% trans "No members" %}</td>
+      </tr>
+    {% endfor %}
+    {% if rows %}
+      <tr>
+        <th scope="row">{% trans "Total" %}</th>
+        <td class="text-end fw-bold">
+          <span data-bs-toggle="tooltip" title="{{ summary_help }}">{{ total_direct }} / {{ total_resolved }}</span>
+        </td>
+      </tr>
+    {% endif %}
+  </table>
+{% endblock panel_content %}

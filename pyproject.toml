@@ -1,0 +1,69 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "netbox-firewall-manager"
+version = "0.1.0"
+authors = [
+    { name = "Maksym Ototiuk", email = "pypi@masik.slmail.me" },
+]
+description = "Central management of host firewall policies (UFW, nftables) in NetBox."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+# NetBox itself is not a dependency: the plugin is installed into the NetBox
+# virtual environment, and the supported NetBox versions are declared by
+# min_version / max_version in netbox_firewall_manager/__init__.py.
+dependencies = []
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: Django",
+    "Intended Audience :: System Administrators",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: System :: Networking :: Firewalls",
+]
+keywords = ["netbox", "netbox-plugin", "firewall", "ufw", "nftables"]
+
+[project.urls]
+Homepage = "https://github.com/Maksym-Ototiuk/netbox-firewall-manager"
+Documentation = "https://github.com/Maksym-Ototiuk/netbox-firewall-manager#readme"
+Changelog = "https://github.com/Maksym-Ototiuk/netbox-firewall-manager/blob/main/CHANGELOG.md"
+Issues = "https://github.com/Maksym-Ototiuk/netbox-firewall-manager/issues"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["netbox_firewall_manager*"]
+
+[tool.ruff]
+exclude = [
+    "netbox_firewall_manager/migrations",
+]
+
+[tool.ruff.lint]
+extend-select = ["E4", "E7", "E9", "F", "W", "C", "I"]
+ignore = ["F403", "F405"]
+
+[tool.ruff.lint.isort]
+known-local-folder = ["netbox_firewall_manager"]
+known-first-party = [
+    "netbox",
+    "core",
+    "dcim",
+    "extras",
+    "ipam",
+    "tenancy",
+    "users",
+    "utilities",
+    "virtualization",
+]
+
+[tool.ruff.format]
+quote-style = "single"
