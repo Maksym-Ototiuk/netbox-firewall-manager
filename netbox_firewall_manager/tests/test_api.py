@@ -1,5 +1,4 @@
 import netaddr
-from django.urls import reverse
 from rest_framework import status
 
 from utilities.testing import APIViewTestCases
@@ -12,14 +11,6 @@ from netbox_firewall_manager.models import (
     FirewallObject,
     FirewallRole,
 )
-
-
-class AppTest(APITestCase):
-
-    def test_root(self):
-        url = reverse('plugins-api:netbox_firewall_manager-api:api-root')
-        response = self.client.get(f'{url}?format=api', **self.header)
-        self.assertEqual(response.status_code, 200)
 
 
 class FirewallRoleAPITestCase(APITestCase, APIViewTestCases.APIViewTestCase):

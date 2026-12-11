@@ -159,19 +159,25 @@ is compliant.
 
 ## Installation
 
-The plugin is not published on PyPI yet. Install it from GitHub into the
-NetBox virtual environment:
+Activate the NetBox virtual environment and install the package:
 
 ```shell
 source /opt/netbox/venv/bin/activate
-pip install git+https://github.com/Maksym-Ototiuk/netbox-firewall-manager
+pip install netbox-firewall-manager
 ```
 
 To keep the plugin installed after NetBox upgrades, add it to
 `local_requirements.txt`:
 
 ```shell
-echo "git+https://github.com/Maksym-Ototiuk/netbox-firewall-manager" >> /opt/netbox/local_requirements.txt
+echo netbox-firewall-manager >> /opt/netbox/local_requirements.txt
+```
+
+To try the latest code that is not released yet, install it from GitHub
+instead:
+
+```shell
+pip install git+https://github.com/Maksym-Ototiuk/netbox-firewall-manager
 ```
 
 Enable the plugin in `/opt/netbox/netbox/netbox/configuration.py`:
@@ -249,8 +255,23 @@ The test configuration reads `NETBOX_DB_HOST`, `NETBOX_DB_PORT`,
 Lint with [ruff](https://docs.astral.sh/ruff/) 0.15:
 
 ```shell
-ruff check netbox_firewall_manager testing
+ruff check netbox_firewall_manager testing scripts
 ```
+
+### Releases
+
+A release is published to PyPI by GitHub Actions (`publish.yaml`) when a tag
+`v<version>` is pushed:
+
+1. Set the version in `netbox_firewall_manager/version.py`,
+   `netbox_firewall_manager/tests/test_load.py` and `pyproject.toml`.
+2. Give the version its section in `CHANGELOG.md`, for example
+   `## 0.1.0 (2026-12-12)`.
+3. Commit, then tag and push: `git tag v0.1.0 && git push origin main v0.1.0`.
+
+The workflow checks that the versions match, runs the lint and the tests,
+publishes the package and creates a GitHub release with the CHANGELOG
+section.
 
 ## TODO
 
