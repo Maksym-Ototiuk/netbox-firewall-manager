@@ -6,6 +6,7 @@ __all__ = (
     'AccessMethodTypeChoices',
     'AddressTypeChoices',
     'GroupTypeChoices',
+    'InterfaceTypeChoices',
     'ObjectTypeChoices',
     'PORT_SERVICE_TYPES',
     'ServiceTypeChoices',
@@ -22,11 +23,13 @@ class ObjectTypeChoices(ChoiceSet):
     TYPE_ADDRESS = 'address'
     TYPE_SERVICE = 'service'
     TYPE_TARGET = 'target'
+    TYPE_INTERFACE = 'interface'
 
     CHOICES = [
         (TYPE_ADDRESS, _('Address'), 'blue'),
         (TYPE_SERVICE, _('Service'), 'purple'),
         (TYPE_TARGET, _('Target'), 'orange'),
+        (TYPE_INTERFACE, _('Interface'), 'green'),
     ]
 
 
@@ -34,11 +37,13 @@ class GroupTypeChoices(ChoiceSet):
     TYPE_ADDRESS = ObjectTypeChoices.TYPE_ADDRESS
     TYPE_SERVICE = ObjectTypeChoices.TYPE_SERVICE
     TYPE_TARGET = ObjectTypeChoices.TYPE_TARGET
+    TYPE_INTERFACE = ObjectTypeChoices.TYPE_INTERFACE
 
     CHOICES = [
         (TYPE_ADDRESS, _('Address group'), 'blue'),
         (TYPE_SERVICE, _('Service group'), 'purple'),
         (TYPE_TARGET, _('Target group'), 'orange'),
+        (TYPE_INTERFACE, _('Interface group'), 'green'),
     ]
 
 
@@ -76,6 +81,24 @@ class ServiceTypeChoices(ChoiceSet):
         (TYPE_ICMP, _('ICMP')),
         (TYPE_ICMPV6, _('ICMPv6')),
         (TYPE_IP, _('IP protocol')),
+    ]
+
+
+class InterfaceTypeChoices(ChoiceSet):
+    """
+    Where the name of an interface object comes from: an interface of a
+    NetBox device or virtual machine, or a name typed in (for hosts or
+    interfaces that are not in NetBox).
+    """
+
+    TYPE_DEVICE = 'device'
+    TYPE_VIRTUAL_MACHINE = 'virtual-machine'
+    TYPE_NAME = 'name'
+
+    CHOICES = [
+        (TYPE_DEVICE, _('Device interface')),
+        (TYPE_VIRTUAL_MACHINE, _('VM interface')),
+        (TYPE_NAME, _('Name')),
     ]
 
 

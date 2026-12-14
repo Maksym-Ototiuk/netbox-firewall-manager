@@ -17,6 +17,7 @@ from .choices import (
     AccessMethodTypeChoices,
     AddressTypeChoices,
     GroupTypeChoices,
+    InterfaceTypeChoices,
     ObjectTypeChoices,
     ServiceTypeChoices,
     TechnologyChoices,
@@ -85,6 +86,17 @@ class FirewallObjectFilterSet(PrimaryModelFilterSet):
         queryset=FirewallObject.objects.all(),
         label=_('Address object (ID)'),
     )
+    interface_type = django_filters.MultipleChoiceFilter(
+        choices=InterfaceTypeChoices,
+    )
+    interface_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=Interface.objects.all(),
+        label=_('Interface (ID)'),
+    )
+    vm_interface_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=VMInterface.objects.all(),
+        label=_('VM interface (ID)'),
+    )
     group_id = django_filters.ModelMultipleChoiceFilter(
         field_name='memberships__group',
         queryset=FirewallGroup.objects.all(),
@@ -105,13 +117,17 @@ class FirewallObjectFilterSet(PrimaryModelFilterSet):
             'icmp_code',
             'ip_protocol',
             'management_port',
+            'interface_name',
         )
 
     def search(self, queryset, name, value):
         if not value.strip():
             return queryset
         return queryset.filter(
-            Q(name__icontains=value) | Q(description__icontains=value) | Q(comments__icontains=value)
+            Q(name__icontains=value)
+            | Q(description__icontains=value)
+            | Q(comments__icontains=value)
+            | Q(interface_name__icontains=value)
         )
 
     def filter_is_used(self, queryset, name, value):

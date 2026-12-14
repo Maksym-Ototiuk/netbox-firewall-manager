@@ -14,9 +14,10 @@ README, *Upgrading*). The data of the plugin is lost.
 
 - Access methods: personal SSH keys and API tokens, encrypted at rest with
   the key from the new setting `encryption_key`. Only the owner sees their
-  details; superusers see that they exist and can delete (revoke) them
-  (setting `superusers_can_revoke_access_methods`). SSH keys must have a
-  passphrase (setting `require_ssh_key_passphrase`).
+  details, changes and deletes them; superusers see only that they exist.
+  SSH keys must have a passphrase (setting `require_ssh_key_passphrase`).
+  The key field lists the accepted and the rejected keys (DSA, FIDO, RSA
+  shorter than 2048 bits, PuTTY) in a tooltip.
 - Choice of the SSH key per target: a default key, keys selected for
   targets in the key form, and the panel *My access method* on target pages.
 - Command `manage.py firewall_manager_reencrypt` to change the encryption
@@ -25,6 +26,16 @@ README, *Upgrading*). The data of the plugin is lost.
   private, special-purpose and reserved networks) with its address objects,
   created with the plugin tables (setting `create_default_objects`).
 - *Bulk Create* buttons in the menu and on the object list.
+- Interface objects: an interface of a NetBox device or virtual machine, or
+  an interface name. Linked objects follow renamed and moved interfaces; the
+  NetBox interface, device or virtual machine cannot be deleted while an
+  object uses the interface.
+- Interface groups, compatible with UFW and nftables.
+- Bulk create of interface objects with the patterns of NetBox
+  (`eth[0-3]`).
+- Group pages count the excluded members of nested groups: the summary row
+  *Excluded in nested groups* and *N values, M excluded* for nested groups
+  in the member table.
 
 ### Changed
 

@@ -2,10 +2,19 @@ import netaddr
 from django.test import override_settings
 from django.urls import reverse
 
-from utilities.testing import ViewTestCases, create_tags, post_data
+from dcim.models import Interface
+from netbox.choices import CSVDelimiterChoices, ImportFormatChoices
+from utilities.testing import (
+    ViewTestCases,
+    create_tags,
+    create_test_device,
+    create_test_virtualmachine,
+    post_data,
+)
+from virtualization.models import VMInterface
 
 from .custom import ModelViewTestCase
-from .helpers import add_member, make_address, make_group, make_service
+from .helpers import add_member, make_address, make_group, make_interface, make_service
 from netbox_firewall_manager.models import FirewallGroup, FirewallObject, FirewallRole
 
 
@@ -127,6 +136,123 @@ class FirewallObjectViewTestCase(ModelViewTestCase, ViewTestCases.PrimaryObjectV
         self.assertHttpStatus(response, 200)
         self.assertFalse(FirewallObject.objects.filter(name='host').exists())
 
+    # Related objects offered in the forms are limited to those the user may view
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=['*'])
+    def test_add_interface_objects(self):
+        self.add_permissions('netbox_firewall_manager.add_firewallobject')
+        device = create_test_device('Device 1')
+        eth0 = Interface.objects.create(device=device, name='eth0', type='1000base-t')
+        machine = create_test_virtualmachine('VM 1')
+        vm_eth1 = VMInterface.objects.create(virtual_machine=machine, name='eth1')
+        url = reverse('plugins:netbox_firewall_manager:firewallobject_add')
+
+        for interface_type in ('device', 'virtual-machine', 'name'):
+            with self.subTest(interface_type):
+                response = self.client.get(f'{url}?type=interface&interface_type={interface_type}')
+                self.assertHttpStatus(response, 200)
+                self.assertContains(response, 'Interface type')
+
+        for data in (
+            {'interface_type': 'name', 'interface_name': 'wg0'},
+            {'interface_type': 'device', 'device': device.pk, 'interface': eth0.pk},
+            {'interface_type': 'virtual-machine', 'virtual_machine': machine.pk, 'vm_interface': vm_eth1.pk},
+        ):
+            with self.subTest(data['interface_type']):
+                data = {'name': f'By {data["interface_type"]}', 'type': 'interface', **data}
+                self.assertHttpStatus(self.client.post(url, post_data(data)), 302)
+        created = dict(FirewallObject.objects.filter(type='interface').values_list('name', 'interface_name'))
+        self.assertEqual(created, {'By name': 'wg0', 'By device': 'eth0', 'By virtual-machine': 'eth1'})
+
+        response = self.client.post(url, post_data({'name': 'Bad', 'type': 'interface', 'interface_type': 'name',
+                                                     'interface_name': 'eth 0'}))
+        self.assertHttpStatus(response, 200)
+        self.assertContains(response, 'not a valid Linux interface name')
+
+    def test_interface_detail(self):
+        self.add_permissions('netbox_firewall_manager.view_firewallobject')
+        device = create_test_device('Device 1')
+        eth0 = Interface.objects.create(device=device, name='eth0', type='1000base-t')
+        obj = make_interface('Uplink', interface=eth0)
+        response = self.client.get(obj.get_absolute_url())
+        self.assertHttpStatus(response, 200)
+        self.assertContains(response, 'Device 1')
+        self.assertNotContains(response, 'Not a valid Linux interface name')
+
+        # Renamed in NetBox to a name Linux does not accept
+        FirewallObject.objects.filter(pk=obj.pk).update(interface_name='Gi1/0/1')
+        response = self.client.get(obj.get_absolute_url())
+        self.assertContains(response, 'Not a valid Linux interface name')
+
+    # Related objects offered in the forms are limited to those the user may view
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=['*'])
+    def test_bulk_add_interfaces(self):
+        self.add_permissions('netbox_firewall_manager.add_firewallobject')
+        url = reverse('plugins:netbox_firewall_manager:firewallobject_bulk_add')
+        data = {'pattern': 'eth[0-1], wg0', 'type': 'interface', 'interface_type': 'name', 'name': 'if-{value}'}
+        self.assertHttpStatus(self.client.post(url, data), 302)
+        created = dict(FirewallObject.objects.filter(name__startswith='if-').values_list('name', 'interface_name'))
+        self.assertEqual(created, {'if-eth0': 'eth0', 'if-eth1': 'eth1', 'if-wg0': 'wg0'})
+
+        device = create_test_device('Device 1')
+        interfaces = [
+            Interface.objects.create(device=device, name=f'ens{n}', type='1000base-t') for n in (3, 4)
+        ]
+        other = create_test_device('Device 2')
+        Interface.objects.create(device=other, name='ens5', type='1000base-t')
+
+        # Every interface of the pattern must exist on the device
+        data = {'pattern': 'ens[3-5]', 'type': 'interface', 'interface_type': 'device', 'device': device.pk,
+                'name': 'dev-{value}'}
+        response = self.client.post(url, data)
+        self.assertHttpStatus(response, 200)
+        self.assertContains(response, 'Not found on the selected device in NetBox: ens5')
+        self.assertFalse(FirewallObject.objects.filter(name__startswith='dev-').exists())
+
+        data['pattern'] = 'ens[3-4]'
+        self.assertHttpStatus(self.client.post(url, data), 302)
+        created = FirewallObject.objects.filter(name__startswith='dev-').order_by('name')
+        self.assertEqual([obj.interface for obj in created], interfaces)
+
+        data = {'pattern': 'ens3', 'type': 'interface', 'interface_type': 'device', 'name': 'no-device'}
+        response = self.client.post(url, data)
+        self.assertHttpStatus(response, 200)
+        self.assertContains(response, 'Select the device of the interfaces.')
+
+    # Related objects offered in the forms are limited to those the user may view
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=['*'])
+    def test_import_interfaces(self):
+        self.add_permissions('netbox_firewall_manager.add_firewallobject')
+        devices = [create_test_device('Device 1'), create_test_device('Device 2')]
+        interfaces = [Interface.objects.create(device=d, name='eth0', type='1000base-t') for d in devices]
+        machine = create_test_virtualmachine('VM 1')
+        vm_interface = VMInterface.objects.create(virtual_machine=machine, name='eth0')
+        csv = '\n'.join((
+            'name,type,interface_type,device,interface,virtual_machine,vm_interface,interface_name',
+            'Imported 1,interface,device,Device 2,eth0,,,',
+            'Imported 2,interface,virtual-machine,,,VM 1,eth0,',
+            'Imported 3,interface,name,,,,,wg0',
+        ))
+        response = self.client.post(
+            reverse('plugins:netbox_firewall_manager:firewallobject_bulk_import'),
+            {'data': csv, 'format': ImportFormatChoices.CSV, 'csv_delimiter': CSVDelimiterChoices.AUTO},
+        )
+        self.assertHttpStatus(response, 302)
+        self.assertEqual(FirewallObject.objects.get(name='Imported 1').interface, interfaces[1])
+        self.assertEqual(FirewallObject.objects.get(name='Imported 2').vm_interface, vm_interface)
+        self.assertEqual(FirewallObject.objects.get(name='Imported 3').interface_name, 'wg0')
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=['*'])
+    def test_netbox_interface_deletion_refused(self):
+        self.add_permissions('dcim.delete_interface')
+        device = create_test_device('Device 1')
+        eth0 = Interface.objects.create(device=device, name='eth0', type='1000base-t')
+        make_interface('Uplink', interface=eth0)
+        response = self.client.post(reverse('dcim:interface_delete', kwargs={'pk': eth0.pk}), {'confirm': True},
+                                    follow=True)
+        self.assertContains(response, 'dependent objects were found')
+        self.assertContains(response, 'Uplink')
+        self.assertTrue(Interface.objects.filter(pk=eth0.pk).exists())
+
 
 class FirewallGroupViewTestCase(ModelViewTestCase, ViewTestCases.PrimaryObjectViewTestCase):
     model = FirewallGroup
@@ -211,6 +337,28 @@ class FirewallGroupViewTestCase(ModelViewTestCase, ViewTestCases.PrimaryObjectVi
         self.assertHttpStatus(response, 200)
         self.assertContains(response, 'Groups cannot contain each other')
         self.assertFalse(child.members.filter(member_group=parent).exists())
+
+    def test_detail_view_nested_exceptions(self):
+        inner = make_group('Inner')
+        add_member(inner, member_object=make_address('Any', netaddr.IPNetwork('0.0.0.0/0'), address_type='network'))
+        add_member(inner, excluded=True, member_object=make_address('Ten', netaddr.IPNetwork('10.0.0.0/8'),
+                                                                    address_type='network'))
+        parent = make_group('Parent')
+        add_member(parent, member_group=inner)
+        self.add_permissions('netbox_firewall_manager.view_firewallgroup')
+        response = self.client.get(parent.get_absolute_url())
+        self.assertHttpStatus(response, 200)
+        self.assertContains(response, 'Excluded in nested groups')
+        self.assertContains(response, '1 excluded')
+
+    def test_detail_view_interface_group(self):
+        group = make_group('Uplinks', type='interface')
+        add_member(group, member_object=make_interface('eth0', 'eth0'))
+        self.add_permissions('netbox_firewall_manager.view_firewallgroup')
+        response = self.client.get(group.get_absolute_url())
+        self.assertHttpStatus(response, 200)
+        self.assertContains(response, 'Interface objects')
+        self.assertContains(response, 'eth0')
 
     def test_detail_view_with_members(self):
         group = FirewallGroup.objects.get(name='Group 2')

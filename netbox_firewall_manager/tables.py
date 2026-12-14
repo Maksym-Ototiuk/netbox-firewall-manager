@@ -95,6 +95,21 @@ class FirewallObjectTable(PrimaryModelTable):
         verbose_name=_('Virtual machine'),
         linkify=True,
     )
+    interface_type = columns.ChoiceFieldColumn(
+        verbose_name=_('Interface type'),
+    )
+    interface_name = tables.Column(
+        verbose_name=_('Interface name'),
+        attrs={'td': {'class': 'font-monospace'}},
+    )
+    interface = tables.Column(
+        verbose_name=_('Interface'),
+        linkify=True,
+    )
+    vm_interface = tables.Column(
+        verbose_name=_('VM interface'),
+        linkify=True,
+    )
     tags = columns.TagColumn(
         url_name='plugins:netbox_firewall_manager:firewallobject_list',
     )
@@ -113,6 +128,10 @@ class FirewallObjectTable(PrimaryModelTable):
             'technology',
             'device',
             'virtual_machine',
+            'interface_type',
+            'interface_name',
+            'interface',
+            'vm_interface',
             'description',
             'owner',
             'comments',

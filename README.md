@@ -45,14 +45,17 @@ resolves to.
   ICMPv6 (type and code), IP protocol number.
 - Targets: firewall (UFW or nftables), optional link to a device or virtual
   machine, management address and port.
-- Bulk create with patterns, for example `10.0.[1-3].0/24` or `6[1-3]00`:
-  one object per value.
+- Interface objects for the interface of rules: an interface of a NetBox
+  device or virtual machine, or a name typed in (when the VM or the
+  interface is not in NetBox).
+- Bulk create with patterns, for example `10.0.[1-3].0/24`, `6[1-3]00` or
+  `eth[0-3]`: one object per value.
 - A default address group **Internet**: any IPv4 and IPv6 address except
   private, special-purpose and reserved networks.
 - Address groups with address objects, NetBox IP addresses, prefixes,
   interfaces, VM interfaces, devices and virtual machines, nested address
   groups and excluded members (*except*).
-- Service groups and target groups, nested.
+- Service groups, target groups and interface groups, nested.
 - IPv4 / IPv6 switches per address group.
 - Automatic compliance with UFW and nftables, duplicate detection and a
   content hash, recalculated when a member changes, including changes of
@@ -70,18 +73,21 @@ resolves to.
 Go to *Firewall Manager → Objects* and click *Add*. Choose the type first:
 the form shows the fields of that type.
 
-| Type    | Kind      | Value                                                        |
-| ------- | --------- | ------------------------------------------------------------ |
-| Address | Host      | `10.0.0.1` or `2001:db8::1`                                  |
-| Address | Network   | `10.0.0.0/24`; host bits must be zero                        |
-| Address | Range     | first and last address, `10.0.0.10` – `10.0.0.20`            |
-| Address | Wildcard  | IPv4 address and wildcard mask, `10.0.0.1` / `0.0.255.0`     |
-| Service | TCP       | ports: `80,443,8000-8100`, `6[1-3]00`                        |
-| Service | UDP       | ports, as for TCP                                            |
-| Service | TCP/UDP   | ports, the same for TCP and UDP (for example DNS: `53`)      |
-| Service | ICMP      | ICMP or ICMPv6, optional type and code                       |
-| Service | IP        | IP protocol number, for example `47` (GRE)                   |
-| Target  | –         | firewall, device or VM, management address, port             |
+| Type      | Kind             | Value                                                    |
+| --------- | ---------------- | -------------------------------------------------------- |
+| Address   | Host             | `10.0.0.1` or `2001:db8::1`                              |
+| Address   | Network          | `10.0.0.0/24`; host bits must be zero                    |
+| Address   | Range            | first and last address, `10.0.0.10` – `10.0.0.20`        |
+| Address   | Wildcard         | IPv4 address and wildcard mask, `10.0.0.1` / `0.0.255.0` |
+| Service   | TCP              | ports: `80,443,8000-8100`, `6[1-3]00`                    |
+| Service   | UDP              | ports, as for TCP                                        |
+| Service   | TCP/UDP          | ports, the same for TCP and UDP (for example DNS: `53`)  |
+| Service   | ICMP             | ICMP or ICMPv6, optional type and code                   |
+| Service   | IP               | IP protocol number, for example `47` (GRE)               |
+| Target    | –                | firewall, device or VM, management address, port         |
+| Interface | Device interface | a device and one of its interfaces                       |
+| Interface | VM interface     | a virtual machine and one of its interfaces              |
+| Interface | Name             | an interface name, for example `wg0`                     |
 
 A service with several ports, or a TCP/UDP service, is shown with an
 *Expanded* note: it becomes one rule entry per protocol and port.
@@ -92,16 +98,42 @@ device or virtual machine. The default management port is 22.
 
 The type of an object cannot be changed after it is created.
 
+**Interface objects** give the interface of rules (`in on eth0` in UFW,
+`iifname` / `oifname` in nftables). Link the object to an interface of a
+NetBox device or virtual machine, or type the name when the virtual machine
+or the interface is not in NetBox. The name must be a Linux interface name:
+1 to 15 characters, without spaces, `/`, `:` or quotes; wildcards such as
+`eth*` are not supported.
+
+A linked object follows its NetBox interface:
+
+- when the interface is renamed, the object takes the new name (with an
+  entry in the change log of the object) and its groups are recalculated;
+- when the interface moves to another device or virtual machine, its groups
+  are recalculated;
+- the interface, its device or its virtual machine cannot be deleted in
+  NetBox while an object uses the interface: NetBox shows the objects that
+  depend on it. Delete the object, or link it to another interface, first;
+- if the new NetBox name is not a valid Linux name, the object page shows a
+  warning.
+
+One NetBox interface can be used by several objects.
+
 ### Bulk create
 
-*Bulk Create* creates many addresses or services at once. Open it with the
-button in the menu (next to *Objects*), on the object list, or with the tab
-of the add form. Enter a pattern; each value becomes one object:
+*Bulk Create* creates many addresses, services or interfaces at once. Open
+it with the button in the menu (next to *Objects*), on the object list, or
+with the tab of the add form. Enter a pattern; each value becomes one
+object:
 
 - addresses: `10.0.[1-3].1` creates three hosts; with the address type
   *Network*, `10.[1-2].0.0/16` creates two networks;
 - services: `6[1-3]00, 8000-8100` creates one TCP, UDP or TCP/UDP service
-  per port or range.
+  per port or range;
+- interfaces: the patterns of NetBox, `eth[0-3]` or `[ge,xe]-0/0/[0-9]`.
+  With the interface type *Device interface* or *VM interface*, select the
+  device or the virtual machine: every name must be one of its interfaces,
+  otherwise nothing is created and the form lists the missing names.
 
 Use `{value}` in the name (and `{protocol}` for services: `tcp`, `udp` or
 `tcp-udp`), for example `web-{value}` or `{protocol}-{value}`. Patterns are
@@ -117,6 +149,9 @@ Go to *Firewall Manager → Groups* and click *Add*. A group has a type:
   Members can be **excluded** (*except*).
 - **Service group**: service objects and service groups.
 - **Target group**: targets and target groups.
+- **Interface group**: interface objects and interface groups. (A NetBox
+  interface in an address group stands for its IP addresses, not for the
+  interface.)
 
 Groups can be nested, but not in a loop: the form explains which groups
 already contain each other. The type of a group cannot be changed while the
@@ -135,6 +170,11 @@ The group page shows:
   form *direct members / resolved values*;
 - at the bottom, the **members** with their type, name and value (for a
   device, its primary IP addresses).
+
+Excluded members of nested groups are not subtracted from the values of the
+parent group on its page; they are counted instead: the summary row
+*Excluded in nested groups*, and for a nested group in the member table, for
+example *2 values, 27 excluded*. The rules of policies will apply them.
 
 An orange note lists values that the group contains more than once
 (duplicates). A note also tells when an object or group is not used in any
@@ -170,7 +210,11 @@ user who can log in manages their own; no permission is needed.
   format). The key must be protected by a passphrase (setting
   `require_ssh_key_passphrase`). The passphrase will be asked for at
   deployment and is never stored. Ed25519, ECDSA and RSA keys (2048 bits or
-  more) are accepted; DSA keys and security keys (FIDO, `sk-…`) are not.
+  more) are accepted. Not accepted: DSA keys, security keys (FIDO,
+  `sk-ssh-ed25519`, `sk-ecdsa-sha2-nistp256`), RSA keys shorter than 2048
+  bits, public keys and keys in the PuTTY format (`.ppk`). Convert a PuTTY
+  key with `puttygen key.ppk -O private-openssh -o key`. The form shows
+  this list in the tooltip of the key field.
 - **API token**: for management systems (planned), with an optional user
   name.
 
@@ -181,10 +225,10 @@ The page of an SSH key shows its type, fingerprint and public key.
 Access methods are personal:
 
 - other users do not see them;
-- superusers see that they exist (name, type, owner, dates), but not their
-  details, and cannot change them; they can delete (revoke) them unless the
-  setting `superusers_can_revoke_access_methods` is off;
-- deleting a user deletes their access methods;
+- superusers see that they exist (name, type, owner, dates), but cannot see
+  their details, change or delete them;
+- deleting a user deletes their access methods (this is how access is
+  revoked);
 - the change log records who created, changed or deleted an access method,
   without the secret and the key details. Which key a user selects for a
   target is not recorded.
@@ -196,10 +240,10 @@ that key, or use the panel *My access method* on the page of a target
 
 ### Compliance
 
-| Technology | Address group                              | Service group                                         | Target group                |
-| ---------- | ------------------------------------------ | ----------------------------------------------------- | --------------------------- |
-| UFW        | no wildcards, no ranges, no excluded members | TCP, UDP and the IP protocols ESP, AH, GRE, IGMP, IPv6 | all targets use UFW        |
-| nftables   | always                                     | always                                                | all targets use nftables    |
+| Technology | Address group                              | Service group                                         | Target group                | Interface group |
+| ---------- | ------------------------------------------ | ----------------------------------------------------- | --------------------------- | --------------- |
+| UFW        | no wildcards, no ranges, no excluded members | TCP, UDP and the IP protocols ESP, AH, GRE, IGMP, IPv6 | all targets use UFW        | always (one rule per interface) |
+| nftables   | always                                     | always                                                | all targets use nftables    | always          |
 
 Nested groups count: a group is compliant only if everything it resolves to
 is compliant.
@@ -212,6 +256,9 @@ is compliant.
   with their own fields only.
 - Objects and groups that are members of a group cannot be deleted; remove
   them from the group first.
+- A NetBox interface, device or virtual machine cannot be deleted while an
+  interface object uses the interface.
+- Interface names are Linux names only, without wildcards (`veth*`).
 - Groups are recalculated in the request that changes them. Very large group
   hierarchies can make such requests slower.
 - No policies, rules or deployment yet: access methods are stored, but not
@@ -294,13 +341,12 @@ described in [Installation](#installation).
 Settings go to `PLUGINS_CONFIG['netbox_firewall_manager']` in the NetBox
 configuration.
 
-| Setting                                | Default | Meaning |
-| -------------------------------------- | ------- | ------- |
-| `encryption_key`                       | none    | Key that encrypts the secrets of access methods, at least 32 characters. Without it, access methods cannot be added. |
-| `previous_encryption_keys`             | `[]`    | Former keys, used only to decrypt secrets while the key is changed. |
-| `require_ssh_key_passphrase`           | `True`  | SSH keys must be protected by a passphrase. |
-| `superusers_can_revoke_access_methods` | `True`  | Superusers may delete the access methods of other users (never see or change them). |
-| `create_default_objects`               | `True`  | Create the group *Internet* and its objects when the plugin tables are created. |
+| Setting                      | Default | Meaning |
+| ---------------------------- | ------- | ------- |
+| `encryption_key`             | none    | Key that encrypts the secrets of access methods, at least 32 characters. Without it, access methods cannot be added. |
+| `previous_encryption_keys`   | `[]`    | Former keys, used only to decrypt secrets while the key is changed. |
+| `require_ssh_key_passphrase` | `True`  | SSH keys must be protected by a passphrase. |
+| `create_default_objects`     | `True`  | Create the group *Internet* and its objects when the plugin tables are created. |
 
 Generate the encryption key once and keep it with the NetBox configuration
 (it is not stored in the database, so a database dump alone does not reveal
@@ -326,7 +372,7 @@ REST API endpoints, under `/api/plugins/firewall-manager/`:
 | Endpoint          | Objects                    |
 | ----------------- | -------------------------- |
 | `roles/`          | roles                      |
-| `objects/`        | address, service and target objects |
+| `objects/`        | address, service, target and interface objects |
 | `groups/`         | groups                     |
 | `group-members/`  | members of groups          |
 
@@ -395,6 +441,8 @@ Planned work, in this order:
 4. Best practices document.
 5. Import of group members; detection of overlapping networks; NetBox IP
    ranges, NetBox services and FQDNs as members.
+6. Optional object names: an object without a name is shown by its first
+   value, followed by `,...` when it has more (`10.0.0.0/24,...`).
 
 ## Roadmap
 

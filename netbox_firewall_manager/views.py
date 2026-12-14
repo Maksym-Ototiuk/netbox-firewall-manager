@@ -6,6 +6,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import View
 
+from dcim.models import Interface
 from extras.ui.panels import CustomFieldsPanel, TagsPanel
 from netbox.object_actions import (
     AddObject,
@@ -18,16 +19,21 @@ from netbox.object_actions import (
     EditObject,
     ObjectAction,
 )
-from netbox.plugins import get_plugin_config
 from netbox.ui import layout
 from netbox.ui.panels import CommentsPanel, RelatedObjectsPanel
 from netbox.views import generic
 from utilities.exceptions import AbortTransaction
 from utilities.forms import restrict_form_fields
 from utilities.views import GetRelatedModelsMixin, register_model_view
+from virtualization.models import VMInterface
 
 from . import crypto, filtersets, forms, models, tables
-from .choices import AddressTypeChoices, ObjectTypeChoices, ServiceTypeChoices
+from .choices import (
+    AddressTypeChoices,
+    InterfaceTypeChoices,
+    ObjectTypeChoices,
+    ServiceTypeChoices,
+)
 from .resolve import resolve_group
 from .ui.panels import (
     AccessMethodPanel,
@@ -42,7 +48,11 @@ from .ui.panels import (
     UsagePanel,
     object_usage,
 )
-from .utils import expand_address_patterns, expand_port_patterns
+from .utils import (
+    expand_address_patterns,
+    expand_interface_patterns,
+    expand_port_patterns,
+)
 
 #
 # Roles
@@ -134,6 +144,8 @@ def _object_queryset():
         'virtual_machine__primary_ip6',
         'ip_address',
         'address_object',
+        'interface__device',
+        'vm_interface__virtual_machine',
     )
 
 
@@ -190,9 +202,10 @@ class FirewallObjectEditView(generic.ObjectEditView):
 @register_model_view(models.FirewallObject, 'bulk_add', path='bulk-add', detail=False)
 class FirewallObjectBulkCreateView(generic.BulkCreateView):
     """
-    Create many addresses or services from a pattern: one object per value.
-    The name of each object is rendered from the name field, where {value}
-    (and {protocol}, the service type, for services) are replaced.
+    Create many addresses, services or interfaces from a pattern: one object
+    per value. The name of each object is rendered from the name field, where
+    {value} (and {protocol}, the service type, for services) are replaced.
+    Interfaces of a device or virtual machine are looked up by name on it.
     """
 
     queryset = models.FirewallObject.objects.all()
@@ -205,7 +218,41 @@ class FirewallObjectBulkCreateView(generic.BulkCreateView):
         pattern = request.POST.get('pattern', '')
         if object_type == ObjectTypeChoices.TYPE_SERVICE:
             return expand_port_patterns(pattern)
+        if object_type == ObjectTypeChoices.TYPE_INTERFACE:
+            return expand_interface_patterns(pattern)
         return expand_address_patterns(pattern)
+
+    def _netbox_interfaces(self, form, request, interface_type, names):
+        """
+        {name: pk} of the interfaces of the device or virtual machine selected in the form, for the interface
+        names of the pattern. Every name must exist.
+        """
+        if interface_type == InterfaceTypeChoices.TYPE_DEVICE:
+            parent_field, model, message = 'device', Interface, _('Select the device of the interfaces.')
+        else:
+            parent_field, model, message = (
+                'virtual_machine', VMInterface, _('Select the virtual machine of the interfaces.')
+            )
+        parent_id = request.POST.get(parent_field, '')
+        if not parent_id.isdigit():
+            form.add_error(None, message)
+            raise AbortTransaction()
+        interfaces = dict(
+            model.objects.restrict(request.user, 'view')
+            .filter(**{f'{parent_field}_id': parent_id}, name__in=names)
+            .values_list('name', 'pk')
+        )
+        missing = [name for name in names if name not in interfaces]
+        if missing:
+            form.add_error(
+                'pattern',
+                _('Not found on the selected {parent} in NetBox: {names}').format(
+                    parent=model._meta.get_field(parent_field).verbose_name,
+                    names=', '.join(missing[:20]) + (', …' if len(missing) > 20 else ''),
+                ),
+            )
+            raise AbortTransaction()
+        return interfaces
 
     def _create_objects(self, form, request):
         try:
@@ -227,18 +274,17 @@ class FirewallObjectBulkCreateView(generic.BulkCreateView):
             )
             raise AbortTransaction()
 
-        object_type = request.POST.get('type')
         service_type = request.POST.get('service_type') or ServiceTypeChoices.TYPE_TCP
+        interfaces = {}
+        if request.POST.get('type') == ObjectTypeChoices.TYPE_INTERFACE:
+            interface_type = request.POST.get('interface_type') or InterfaceTypeChoices.TYPE_NAME
+            if interface_type != InterfaceTypeChoices.TYPE_NAME:
+                interfaces = self._netbox_interfaces(form, request, interface_type, values)
         new_objects = []
         for value in values:
             data = request.POST.copy()
             data['name'] = name_template.replace('{value}', value).replace('{protocol}', service_type)
-            if object_type == ObjectTypeChoices.TYPE_SERVICE:
-                data['service_type'] = service_type
-                data['ports'] = value
-            else:
-                data['address'] = value
-                data.setdefault('address_type', AddressTypeChoices.TYPE_HOST)
+            self._set_value(data, value, service_type, interfaces)
 
             model_form = forms.FirewallObjectForm(data)
             restrict_form_fields(model_form, request.user)
@@ -249,6 +295,28 @@ class FirewallObjectBulkCreateView(generic.BulkCreateView):
                 self.add_model_form_errors(form, model_form, value)
                 raise AbortTransaction()
         return new_objects
+
+    @staticmethod
+    def _set_value(data, value, service_type, interfaces):
+        """
+        Set the value of one object in `data` (a copy of the submitted form): its port, interface or address.
+        """
+        object_type = data.get('type')
+        if object_type == ObjectTypeChoices.TYPE_SERVICE:
+            data['service_type'] = service_type
+            data['ports'] = value
+        elif object_type == ObjectTypeChoices.TYPE_INTERFACE:
+            interface_type = data.get('interface_type') or InterfaceTypeChoices.TYPE_NAME
+            data['interface_type'] = interface_type
+            if interface_type == InterfaceTypeChoices.TYPE_DEVICE:
+                data['interface'] = interfaces[value]
+            elif interface_type == InterfaceTypeChoices.TYPE_VIRTUAL_MACHINE:
+                data['vm_interface'] = interfaces[value]
+            else:
+                data['interface_name'] = value
+        else:
+            data['address'] = value
+            data.setdefault('address_type', AddressTypeChoices.TYPE_HOST)
 
 
 @register_model_view(models.FirewallObject, 'delete')
@@ -363,29 +431,17 @@ class FirewallGroupBulkDeleteView(generic.BulkDeleteView):
 #
 
 
-def can_revoke_access_methods(user):
-    """
-    True if `user` may delete the access methods of other users.
-    """
-    return bool(
-        user.is_authenticated
-        and user.is_superuser
-        and get_plugin_config('netbox_firewall_manager', 'superusers_can_revoke_access_methods')
-    )
-
-
 def access_method_queryset(queryset, user, action):
     """
     The access methods `user` may see ('view'), edit ('change') or delete
     ('delete'). Access methods belong to their owner: NetBox permissions do
-    not apply. Superusers see all of them (without their secrets) and may
-    delete them if the plugin setting allows it; they never edit them.
+    not apply. Superusers see that the access methods of other users exist
+    (without their details); they never edit or delete them. Deleting a user
+    deletes their access methods.
     """
     if not user.is_authenticated:
         return queryset.none()
     if action == 'view' and user.is_superuser:
-        return queryset
-    if action == 'delete' and can_revoke_access_methods(user):
         return queryset
     return queryset.filter(user=user)
 
@@ -463,8 +519,6 @@ class AccessMethodView(AccessMethodPermissionMixin, generic.ObjectView):
     def get_permitted_actions(self, user, model=None):
         if model is not None and model.is_owned_by(user):
             return [EditAccessMethod, DeleteAccessMethod]
-        if can_revoke_access_methods(user):
-            return [DeleteAccessMethod]
         return []
 
     def get_extra_context(self, request, instance):
@@ -506,12 +560,6 @@ class AccessMethodEditView(AccessMethodPermissionMixin, generic.ObjectEditView):
 class AccessMethodDeleteView(AccessMethodPermissionMixin, generic.ObjectDeleteView):
     queryset = models.AccessMethod.objects.all()
     access_action = 'delete'
-
-    def _get_dependent_objects(self, obj):
-        # Which targets another user reaches with the access method is theirs to know
-        if not obj.is_owned_by(self.request.user):
-            return {}
-        return super()._get_dependent_objects(obj)
 
 
 @register_model_view(models.FirewallObject, 'access', path='access')

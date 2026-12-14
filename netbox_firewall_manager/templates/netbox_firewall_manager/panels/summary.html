@@ -24,7 +24,7 @@
       <tr{% if row.excluded %} class="text-muted"{% endif %}>
         <th scope="row">{{ row.label }}</th>
         <td class="text-end">
-          <span data-bs-toggle="tooltip" title="{{ summary_help }}">{{ row.direct }} / {{ row.resolved }}</span>
+          <span data-bs-toggle="tooltip" title="{{ row.tooltip|default:summary_help }}">{{ row.direct }} / {{ row.resolved }}</span>
         </td>
       </tr>
     {% empty %}

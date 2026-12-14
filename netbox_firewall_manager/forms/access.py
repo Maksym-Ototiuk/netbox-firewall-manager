@@ -1,5 +1,6 @@
 from django import forms
 from django.core.exceptions import ValidationError
+from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 
 from netbox.plugins import get_plugin_config
@@ -121,7 +122,16 @@ class AccessMethodForm(forms.ModelForm):
         ).format(passphrase=passphrase)
         if self.instance.pk:
             help_text = _('Leave empty to keep the current key.') + ' ' + help_text
-        self.fields['private_key'].help_text = help_text
+        self.fields['private_key'].help_text = format_html(
+            '{} {} <i class="mdi mdi-help-circle-outline text-muted" data-bs-toggle="tooltip" title="{}"></i>',
+            help_text,
+            _('Accepted keys: Ed25519, ECDSA, and RSA of 2048 bits or more.'),
+            _(
+                'Not accepted: DSA keys, security keys (FIDO: sk-ssh-ed25519, sk-ecdsa-sha2-nistp256), RSA keys '
+                'shorter than 2048 bits, public keys, and keys in the PuTTY format (.ppk). Convert a PuTTY key '
+                'with: puttygen key.ppk -O private-openssh -o key'
+            ),
+        )
 
         if self.instance.pk:
             self.initial['targets'] = list(

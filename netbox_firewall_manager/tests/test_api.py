@@ -1,10 +1,12 @@
 import netaddr
+from django.urls import reverse
 from rest_framework import status
 
-from utilities.testing import APIViewTestCases
+from dcim.models import Interface
+from utilities.testing import APIViewTestCases, create_test_device
 
 from .custom import APITestCase
-from .helpers import add_member, make_address, make_group, make_service
+from .helpers import add_member, make_address, make_group, make_interface, make_service
 from netbox_firewall_manager.models import (
     FirewallGroup,
     FirewallGroupMember,
@@ -72,6 +74,31 @@ class FirewallObjectAPITestCase(APITestCase, APIViewTestCases.APIViewTestCase):
         self.assertEqual(str(obj.address), '10.0.0.10/32')
         self.assertEqual(str(obj.end_address), '10.0.0.20/32')
         self.assertIsNone(obj.ports)
+
+    def test_interface_name_from_netbox(self):
+        self.add_permissions('netbox_firewall_manager.add_firewallobject', 'dcim.view_interface')
+        device = create_test_device('Device 1')
+        eth0 = Interface.objects.create(device=device, name='eth0', type='1000base-t')
+        data = {'name': 'Uplink', 'type': 'interface', 'interface_type': 'device', 'interface': eth0.pk,
+                'interface_name': 'ignored'}
+        response = self.client.post(self._get_list_url(), data, format='json', **self.header)
+        self.assertHttpStatus(response, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['interface_name'], 'eth0')
+        self.assertEqual(response.data['interface']['id'], eth0.pk)
+        self.assertEqual(FirewallObject.objects.get(name='Uplink').interface_name, 'eth0')
+
+        data = {'name': 'Bad', 'type': 'interface', 'interface_type': 'name', 'interface_name': 'eth0:1'}
+        response = self.client.post(self._get_list_url(), data, format='json', **self.header)
+        self.assertHttpStatus(response, status.HTTP_400_BAD_REQUEST)
+
+    def test_netbox_interface_deletion_refused(self):
+        self.add_permissions('dcim.delete_interface')
+        device = create_test_device('Device 1')
+        eth0 = Interface.objects.create(device=device, name='eth0', type='1000base-t')
+        make_interface('Uplink', interface=eth0)
+        response = self.client.delete(reverse('dcim-api:interface-detail', kwargs={'pk': eth0.pk}), **self.header)
+        self.assertHttpStatus(response, status.HTTP_409_CONFLICT)
+        self.assertTrue(Interface.objects.filter(pk=eth0.pk).exists())
 
     def test_type_cannot_change(self):
         self.add_permissions('netbox_firewall_manager.change_firewallobject')

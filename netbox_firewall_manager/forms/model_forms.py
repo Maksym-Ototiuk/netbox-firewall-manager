@@ -20,12 +20,14 @@ from ..choices import (
     PORT_SERVICE_TYPES,
     AddressTypeChoices,
     GroupTypeChoices,
+    InterfaceTypeChoices,
     ObjectTypeChoices,
     ServiceTypeChoices,
     TechnologyChoices,
 )
 from ..models import (
     ADDRESS_FIELDS,
+    INTERFACE_FIELDS,
     SERVICE_FIELDS,
     TARGET_FIELDS,
     FirewallGroup,
@@ -268,6 +270,39 @@ class FirewallObjectForm(PrimaryModelForm):
         help_text=_('SSH port of the target'),
     )
 
+    # Interface (the fields device and virtual_machine narrow the choice of interfaces)
+    interface_type = forms.ChoiceField(
+        label=_('Interface type'),
+        choices=InterfaceTypeChoices,
+        initial=InterfaceTypeChoices.TYPE_DEVICE,
+        required=False,
+        widget=HTMXSelect(),
+        help_text=_('An interface of a NetBox device or virtual machine, or a name for an interface that is not in NetBox'),
+    )
+    interface = DynamicModelChoiceField(
+        label=_('Interface'),
+        queryset=Interface.objects.all(),
+        required=False,
+        selector=True,
+        query_params={'device_id': '$device'},
+        context={'parent': 'device'},
+        help_text=_('Renaming the interface in NetBox renames the object'),
+    )
+    vm_interface = DynamicModelChoiceField(
+        label=_('VM interface'),
+        queryset=VMInterface.objects.all(),
+        required=False,
+        selector=True,
+        query_params={'virtual_machine_id': '$virtual_machine'},
+        context={'parent': 'virtual_machine'},
+        help_text=_('Renaming the interface in NetBox renames the object'),
+    )
+    interface_name = forms.CharField(
+        label=_('Interface name'),
+        required=False,
+        help_text=_('Linux interface name, up to 15 characters, for example eth0, ens3 or wg0'),
+    )
+
     class Meta:
         model = FirewallObject
         fields = (
@@ -278,6 +313,7 @@ class FirewallObjectForm(PrimaryModelForm):
             *ADDRESS_FIELDS,
             *SERVICE_FIELDS,
             *TARGET_FIELDS,
+            *INTERFACE_FIELDS,
             'owner',
             'comments',
             'tags',
@@ -290,6 +326,7 @@ class FirewallObjectForm(PrimaryModelForm):
         if self.instance.pk:
             self.fields['type'].disabled = True
             self._set_address_initial()
+            self._set_interface_initial()
 
         object_type = get_field_value(self, 'type') or ObjectTypeChoices.TYPE_ADDRESS
         fieldsets = [FieldSet('name', 'type', 'role', 'description', 'tags', name=_('Object'))]
@@ -302,14 +339,20 @@ class FirewallObjectForm(PrimaryModelForm):
             fieldsets.append(
                 FieldSet(*TARGET_FIELDS, name=_('Target')),
             )
+        elif object_type == ObjectTypeChoices.TYPE_INTERFACE:
+            fieldsets.append(self._init_interface())
 
-        for type_value, fields in (
-            (ObjectTypeChoices.TYPE_ADDRESS, ADDRESS_FIELDS),
-            (ObjectTypeChoices.TYPE_SERVICE, SERVICE_FIELDS),
-            (ObjectTypeChoices.TYPE_TARGET, TARGET_FIELDS),
-        ):
-            if type_value != object_type:
-                for field in fields:
+        # Remove the fields of the other types
+        fields_by_type = {
+            ObjectTypeChoices.TYPE_ADDRESS: ADDRESS_FIELDS,
+            ObjectTypeChoices.TYPE_SERVICE: SERVICE_FIELDS,
+            ObjectTypeChoices.TYPE_TARGET: TARGET_FIELDS,
+            ObjectTypeChoices.TYPE_INTERFACE: (*INTERFACE_FIELDS, 'device', 'virtual_machine'),
+        }
+        kept = set(fields_by_type.get(object_type, ()))
+        for fields in fields_by_type.values():
+            for field in fields:
+                if field not in kept:
                     self.fields.pop(field, None)
 
         self.fieldsets = tuple(fieldsets)
@@ -324,6 +367,35 @@ class FirewallObjectForm(PrimaryModelForm):
             self.initial['address'] = str(instance.address.ip)
         if instance.end_address is not None:
             self.initial['end_address'] = str(instance.end_address.ip)
+
+    def _set_interface_initial(self):
+        # The device or virtual machine of an interface object is not stored: show the one of its interface
+        instance = self.instance
+        if instance.type != ObjectTypeChoices.TYPE_INTERFACE:
+            return
+        if instance.interface is not None:
+            self.initial.setdefault('device', instance.interface.device_id)
+        if instance.vm_interface is not None:
+            self.initial.setdefault('virtual_machine', instance.vm_interface.virtual_machine_id)
+
+    def _init_interface(self):
+        interface_type = get_field_value(self, 'interface_type') or InterfaceTypeChoices.TYPE_DEVICE
+        if interface_type == InterfaceTypeChoices.TYPE_DEVICE:
+            fields = ['interface_type', 'device', 'interface']
+        elif interface_type == InterfaceTypeChoices.TYPE_VIRTUAL_MACHINE:
+            fields = ['interface_type', 'virtual_machine', 'vm_interface']
+        else:
+            fields = ['interface_type', 'interface_name']
+        for field in ('device', 'interface', 'virtual_machine', 'vm_interface', 'interface_name'):
+            if field not in fields:
+                del self.fields[field]
+        if 'device' in self.fields:
+            self.fields['device'].help_text = _('Narrows the choice of interfaces to those of this device')
+        if 'virtual_machine' in self.fields:
+            self.fields['virtual_machine'].help_text = _(
+                'Narrows the choice of interfaces to those of this virtual machine'
+            )
+        return FieldSet(*fields, name=_('Interface'))
 
     def _init_address(self):
         address_type = get_field_value(self, 'address_type') or AddressTypeChoices.TYPE_HOST
@@ -388,6 +460,7 @@ OBJECT_FIELD_LABELS = {
     GroupTypeChoices.TYPE_ADDRESS: _('Address objects'),
     GroupTypeChoices.TYPE_SERVICE: _('Service objects'),
     GroupTypeChoices.TYPE_TARGET: _('Targets'),
+    GroupTypeChoices.TYPE_INTERFACE: _('Interface objects'),
 }
 
 

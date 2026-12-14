@@ -19,6 +19,7 @@ class FirewallObjectIndex(SearchIndex):
     fields = (
         ('name', 100),
         ('address', 200),
+        ('interface_name', 200),
         ('description', 500),
         ('comments', 5000),
     )

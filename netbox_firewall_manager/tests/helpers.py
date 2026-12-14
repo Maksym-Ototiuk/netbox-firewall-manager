@@ -24,6 +24,19 @@ def make_service(name, **kwargs):
     return make_object(name=name, type='service', **kwargs)
 
 
+def make_interface(name, interface_name=None, interface=None, vm_interface=None, **kwargs):
+    """
+    An interface object: of a NetBox interface or VM interface if one is given, otherwise with a name.
+    """
+    if interface is not None:
+        kwargs.update(interface_type='device', interface=interface)
+    elif vm_interface is not None:
+        kwargs.update(interface_type='virtual-machine', vm_interface=vm_interface)
+    else:
+        kwargs.update(interface_type='name', interface_name=interface_name)
+    return make_object(name=name, type='interface', **kwargs)
+
+
 def make_group(name, type='address', **kwargs):
     group = FirewallGroup(name=name, type=type, **kwargs)
     group.full_clean()

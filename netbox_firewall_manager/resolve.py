@@ -9,6 +9,12 @@ hash). Policies will use it to render rules.
 IPv4/IPv6 filter: a member passes on only the IP versions that are enabled
 on every group between the member and the group being resolved (the
 filters are intersected along the path).
+
+Excluded members (except): the entries of a group are the entries of its
+included members, nested groups expanded, and separately those of its own
+excluded members. The excluded members of nested groups are not subtracted
+from these lists; they are counted (nested_except_*) and kept in the tree of
+results (MemberResult.nested), from which rules are rendered exactly.
 """
 
 import hashlib
@@ -53,6 +59,7 @@ OBJECT_KIND_LABELS = {
     ObjectTypeChoices.TYPE_ADDRESS: _('Address objects'),
     ObjectTypeChoices.TYPE_SERVICE: _('Service objects'),
     ObjectTypeChoices.TYPE_TARGET: _('Targets'),
+    ObjectTypeChoices.TYPE_INTERFACE: _('Interface objects'),
 }
 MEMBER_TYPE_LABELS = {
     'member_group': _('Group'),
@@ -67,6 +74,7 @@ OBJECT_TYPE_LABELS = {
     ObjectTypeChoices.TYPE_ADDRESS: _('Address object'),
     ObjectTypeChoices.TYPE_SERVICE: _('Service object'),
     ObjectTypeChoices.TYPE_TARGET: _('Target'),
+    ObjectTypeChoices.TYPE_INTERFACE: _('Interface object'),
 }
 
 
@@ -78,7 +86,7 @@ class Entry:
     key: canonical value, used to find duplicates and for the content hash
     label: display value
     family: 4 or 6 for addresses, None otherwise
-    kind: host, network, range, wildcard, service or target
+    kind: host, network, range, wildcard, service, target or interface
     """
 
     key: str
@@ -139,6 +147,23 @@ class GroupResult:
     technologies: set = field(default_factory=set)
     hash: str = ''
     cycle: bool = False
+    # Excluded members of the nested groups (at any depth) and their entries
+    nested_except_members: int = 0
+    nested_except_entries: int = 0
+
+    @property
+    def except_member_count(self):
+        """
+        Excluded members of this group and of its nested groups.
+        """
+        return sum(1 for m in self.members if m.excluded) + self.nested_except_members
+
+    @property
+    def except_entry_count(self):
+        """
+        Entries excluded in this group and in its nested groups.
+        """
+        return len(self.exclude_entries) + self.nested_except_entries
 
     @property
     def duplicates(self):
@@ -181,6 +206,18 @@ class GroupResult:
                 'direct': len(excluded),
                 'resolved': sum(len(m.entries) for m in excluded),
                 'excluded': True,
+            })
+        if self.nested_except_members:
+            rows.append({
+                'label': _('Excluded in nested groups'),
+                'direct': self.nested_except_members,
+                'resolved': self.nested_except_entries,
+                'excluded': True,
+                'tooltip': _(
+                    'Members excluded inside nested groups (at any depth) / the values they stand for. They are '
+                    'not subtracted from the values above; the rules of policies apply them. The page of each '
+                    'nested group lists them.'
+                ),
             })
         return rows
 
@@ -231,7 +268,26 @@ def object_entries(obj):
         return [Entry(key=e, label=e, family=None, kind='service') for e in obj.service_entries]
     if obj.type == ObjectTypeChoices.TYPE_TARGET:
         return [Entry(key=f'target:{obj.pk}', label=obj.name, family=None, kind='target')]
+    if obj.type == ObjectTypeChoices.TYPE_INTERFACE:
+        return _interface_entries(obj)
     return []
+
+
+def _interface_entries(obj):
+    """
+    The entry of an interface object. The key holds the device or virtual
+    machine of a NetBox interface: the same name on two devices is not a
+    duplicate, and renaming or moving the interface changes the hash.
+    """
+    if not obj.interface_name:
+        return []
+    if obj.interface_id is not None:
+        scope = f'device:{obj.interface.device_id}'
+    elif obj.vm_interface_id is not None:
+        scope = f'vm:{obj.vm_interface.virtual_machine_id}'
+    else:
+        scope = 'name'
+    return [Entry(key=f'{scope}:{obj.interface_name}', label=obj.interface_display, family=None, kind='interface')]
 
 
 def _ip_entries(ip_addresses):
@@ -272,6 +328,8 @@ def _members_queryset(group):
         'member_object__virtual_machine__primary_ip6',
         'member_object__ip_address',
         'member_object__address_object',
+        'member_object__interface__device',
+        'member_object__vm_interface__virtual_machine',
         'member_group',
         'ip_address',
         'prefix',
@@ -333,6 +391,8 @@ def resolve_group(group, families=None, memo=None, _stack=()):
         if kind == 'member_group':
             member_result = _resolve_nested_member(member, obj, families, memo, stack, result)
             own['groups'].append([member.excluded, member_result.nested.hash])
+            result.nested_except_members += member_result.nested.except_member_count
+            result.nested_except_entries += member_result.nested.except_entry_count
         else:
             member_result = _resolve_leaf_member(member, kind, obj, families, result)
             own['exclude' if member.excluded else 'include'].extend(member_result.entries)
@@ -446,6 +506,9 @@ def compute_compliance(result):
             for protocol, number in result.protocols
         )
         nftables = True
+    elif group_type == GroupTypeChoices.TYPE_INTERFACE:
+        # UFW takes one interface per rule (a group becomes one rule per interface), nftables a set of names
+        ufw = nftables = True
     else:
         ufw = result.technologies <= {'ufw'}
         nftables = result.technologies <= {'nftables'}

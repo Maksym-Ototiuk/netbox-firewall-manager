@@ -48,7 +48,7 @@ def ed25519_key():
 
 
 def make_access_method(user, name='Key', key=None, **kwargs):
-    method = AccessMethod(user=user, name=name, type='ssh-key', username='deploy', **kwargs)
+    method = AccessMethod(user=user, name=name, type='ssh-key', username='fwm-deploy-user', **kwargs)
     method.set_private_key(key or ed25519_key()[0])
     method.full_clean()
     method.save()
@@ -333,7 +333,7 @@ class AccessMethodViewTestCase(TestCase):
         content = response.content.decode()
         self.assertNotIn(method.fingerprint, content)
         self.assertNotIn(method.public_key.split()[1], content)
-        self.assertNotIn('deploy', content)
+        self.assertNotIn(method.username, content)
         self.assertNotIn(url('accessmethod_edit', pk=method.pk), content)
         self.assertHttpStatus(self.admin_client.get(url('accessmethod_edit', pk=method.pk)), 404)
         data = {'type': 'ssh-key', 'name': 'Changed', 'username': 'root'}
@@ -341,16 +341,14 @@ class AccessMethodViewTestCase(TestCase):
         method.refresh_from_db()
         self.assertEqual(method.name, 'Key')
 
-    def test_superuser_revokes(self):
+    def test_superuser_cannot_revoke(self):
         method = make_access_method(self.other)
-        with plugin_settings(superusers_can_revoke_access_methods=False):
-            response = self.admin_client.post(url('accessmethod_delete', pk=method.pk), {'confirm': True})
-            self.assertHttpStatus(response, 404)
-        response = self.admin_client.get(url('accessmethod_delete', pk=method.pk))
-        self.assertHttpStatus(response, 200)
+        response = self.admin_client.get(url('accessmethod', pk=method.pk))
+        self.assertNotIn(url('accessmethod_delete', pk=method.pk), response.content.decode())
+        self.assertHttpStatus(self.admin_client.get(url('accessmethod_delete', pk=method.pk)), 404)
         response = self.admin_client.post(url('accessmethod_delete', pk=method.pk), {'confirm': True})
-        self.assertHttpStatus(response, 302)
-        self.assertFalse(AccessMethod.objects.filter(pk=method.pk).exists())
+        self.assertHttpStatus(response, 404)
+        self.assertTrue(AccessMethod.objects.filter(pk=method.pk).exists())
 
     def test_owner_deletes(self):
         method = make_access_method(self.user)

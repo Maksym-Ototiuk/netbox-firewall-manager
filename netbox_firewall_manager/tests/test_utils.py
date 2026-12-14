@@ -3,6 +3,7 @@ from django.test import SimpleTestCase
 
 from netbox_firewall_manager.utils import (
     expand_address_patterns,
+    expand_interface_patterns,
     expand_port_patterns,
     format_port_ranges,
     parse_host,
@@ -11,6 +12,7 @@ from netbox_firewall_manager.utils import (
     parse_wildcard_mask,
     port_range_bounds,
     split_items,
+    validate_interface_name,
 )
 
 
@@ -70,3 +72,22 @@ class AddressTestCase(SimpleTestCase):
             ['10.0.1.0/24', '10.0.2.0/24', '10.0.3.0/24'],
         )
         self.assertEqual(expand_address_patterns('2001:db8::[a-b]'), ['2001:db8::a', '2001:db8::b'])
+
+
+class InterfaceNameTestCase(SimpleTestCase):
+
+    def test_patterns(self):
+        self.assertEqual(expand_interface_patterns('eth[0-2], wg0'), ['eth0', 'eth1', 'eth2', 'wg0'])
+        self.assertEqual(expand_interface_patterns('[ge,xe]-[0-1]'), ['ge-0', 'ge-1', 'xe-0', 'xe-1'])
+        self.assertEqual(expand_interface_patterns('ens[3,5] bond0'), ['ens3', 'ens5', 'bond0'])
+
+    def test_valid_names(self):
+        for name in ('eth0', 'ens3', 'wg0', 'br-0a1b2c3d4e5f', 'eth0.100', 'veth_1@if2', 'a' * 15):
+            with self.subTest(name):
+                validate_interface_name(name)
+
+    def test_invalid_names(self):
+        for name in ('', 'a' * 16, 'eth 0', 'eth0:1', 'Gi1/0/1', '.', '..', 'eth"0', "eth'0", 'eth\\0', 'ethé'):
+            with self.subTest(name):
+                with self.assertRaises(ValidationError):
+                    validate_interface_name(name)

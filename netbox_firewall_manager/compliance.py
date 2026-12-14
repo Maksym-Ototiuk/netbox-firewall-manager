@@ -44,6 +44,10 @@ COMPLIANCE_CRITERIA = {
         GroupTypeChoices.TYPE_TARGET: _(
             'Compliant when all targets of the group and its nested groups use UFW.'
         ),
+        GroupTypeChoices.TYPE_INTERFACE: _(
+            'Always compliant: UFW takes one interface per rule, so a rule with this group is installed as '
+            'one rule per interface.'
+        ),
     },
     TechnologyChoices.TECHNOLOGY_NFTABLES: {
         GroupTypeChoices.TYPE_ADDRESS: _(
@@ -56,6 +60,9 @@ COMPLIANCE_CRITERIA = {
         ),
         GroupTypeChoices.TYPE_TARGET: _(
             'Compliant when all targets of the group and its nested groups use nftables.'
+        ),
+        GroupTypeChoices.TYPE_INTERFACE: _(
+            'Always compliant: nftables matches a set of interface names.'
         ),
     },
 }

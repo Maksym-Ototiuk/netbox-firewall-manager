@@ -17,6 +17,7 @@ __all__ = (
     'groups_with_member',
     'recalculate_groups',
     'schedule_groups',
+    'schedule_objects',
 )
 
 logger = logging.getLogger('netbox_firewall_manager.recalc')
@@ -56,6 +57,21 @@ def schedule_groups(group_ids):
     # a rolled back transaction is discarded, so registering only once could
     # leave groups pending.)
     transaction.on_commit(_flush, robust=True)
+
+
+def schedule_objects(object_ids):
+    """
+    The values of the given objects changed (an object was edited, or a
+    NetBox interface that an interface object uses was renamed or moved):
+    recalculate the groups that contain them after the current transaction
+    is committed.
+
+    Policies (planned) will be marked for recalculation here as well.
+    """
+    object_ids = {pk for pk in object_ids if pk is not None}
+    if not object_ids:
+        return
+    schedule_groups(groups_with_member(member_object_id__in=object_ids))
 
 
 def _flush():

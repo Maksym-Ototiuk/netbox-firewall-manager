@@ -48,6 +48,10 @@ class FirewallObjectFilter(PrimaryModelFilter):
     device_id: ID | None = strawberry_django.filter_field()
     virtual_machine_id: ID | None = strawberry_django.filter_field()
     ip_address_id: ID | None = strawberry_django.filter_field()
+    interface_type: StrFilterLookup | None = strawberry_django.filter_field()
+    interface_name: StrFilterLookup | None = strawberry_django.filter_field()
+    interface_id: ID | None = strawberry_django.filter_field()
+    vm_interface_id: ID | None = strawberry_django.filter_field()
     address_object_id: ID | None = strawberry_django.filter_field()
     management_port: IntegerLookup | None = strawberry_django.filter_field()
 

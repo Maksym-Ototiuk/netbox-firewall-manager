@@ -4,7 +4,7 @@ from django.utils.translation import gettext_lazy as _
 from netbox.ui import attrs, panels
 from netbox.ui.actions import LinkAction
 
-from ..choices import GroupTypeChoices, ObjectTypeChoices
+from ..choices import GroupTypeChoices, InterfaceTypeChoices, ObjectTypeChoices
 from ..compliance import compliance_rows
 from ..models import FirewallGroup, FirewallObject, get_access_method
 
@@ -108,6 +108,17 @@ class FirewallObjectPanel(TypedAttributesPanel):
     virtual_machine = attrs.RelatedObjectAttr('virtual_machine', linkify=True, label=_('Virtual machine'))
     ip_address = attrs.RelatedObjectAttr('ip_address', linkify=True, label=_('IP address'))
     address_object = attrs.RelatedObjectAttr('address_object', linkify=True, label=_('Address object'))
+    # Interface
+    interface_type = attrs.ChoiceAttr('interface_type', label=_('Interface type'))
+    interface_name = attrs.TextAttr(
+        'interface_name', label=_('Interface name'), style='font-monospace', copy_button=True
+    )
+    interface_device = attrs.RelatedObjectAttr('interface.device', linkify=True, label=_('Device'))
+    interface = attrs.RelatedObjectAttr('interface', linkify=True, label=_('Interface'))
+    vm_interface_machine = attrs.RelatedObjectAttr(
+        'vm_interface.virtual_machine', linkify=True, label=_('Virtual machine')
+    )
+    vm_interface = attrs.RelatedObjectAttr('vm_interface', linkify=True, label=_('VM interface'))
 
     common_attrs = ('name', 'description', 'role', 'type')
     attrs_by_type = {
@@ -122,10 +133,34 @@ class FirewallObjectPanel(TypedAttributesPanel):
             'ip_address',
             'address_object',
         ),
+        ObjectTypeChoices.TYPE_INTERFACE: ('interface_type', 'interface_name'),
     }
+    # The NetBox interface of an interface object, by interface type
+    interface_attrs = {
+        InterfaceTypeChoices.TYPE_DEVICE: ('interface_device', 'interface'),
+        InterfaceTypeChoices.TYPE_VIRTUAL_MACHINE: ('vm_interface_machine', 'vm_interface'),
+    }
+
+    def get_attr_names(self, obj, context):
+        names = super().get_attr_names(obj, context)
+        if obj.type == ObjectTypeChoices.TYPE_INTERFACE:
+            names = (*names, *self.interface_attrs.get(obj.interface_type, ()))
+        return names
 
     def get_notices(self, obj, context):
         notices = []
+        if not obj.has_valid_interface_name:
+            notices.append({
+                'level': 'warning',
+                'icon': 'mdi-alert',
+                'label': _('Invalid name'),
+                'text': _('Not a valid Linux interface name'),
+                'tooltip': _(
+                    'The interface was renamed in NetBox to a name that Linux does not accept (up to 15 characters, '
+                    'without spaces, "/", ":" or quotes). Rules with this object cannot be installed until the '
+                    'interface is renamed.'
+                ),
+            })
         if obj.type == ObjectTypeChoices.TYPE_SERVICE and obj.is_multi_entry_service:
             count = len(obj.service_entries)
             notices.append({
@@ -159,6 +194,7 @@ class FirewallGroupPanel(TypedAttributesPanel):
         GroupTypeChoices.TYPE_ADDRESS: ('ipv4', 'ipv6', 'content_hash'),
         GroupTypeChoices.TYPE_SERVICE: ('content_hash',),
         GroupTypeChoices.TYPE_TARGET: ('content_hash',),
+        GroupTypeChoices.TYPE_INTERFACE: ('content_hash',),
     }
 
     def get_notices(self, obj, context):
@@ -218,11 +254,12 @@ class GroupSummaryPanel(panels.ObjectPanel):
         ctx['rows'] = resolution.summary if resolution else []
         ctx['total_direct'] = sum(r['direct'] for r in ctx['rows'] if not r.get('excluded'))
         ctx['total_resolved'] = len(resolution.include_entries) if resolution else 0
-        ctx['value_label'] = (
-            _('addresses') if ctx['object'].type == GroupTypeChoices.TYPE_ADDRESS
-            else _('services') if ctx['object'].type == GroupTypeChoices.TYPE_SERVICE
-            else _('targets')
-        )
+        ctx['value_label'] = {
+            GroupTypeChoices.TYPE_ADDRESS: _('addresses'),
+            GroupTypeChoices.TYPE_SERVICE: _('services'),
+            GroupTypeChoices.TYPE_TARGET: _('targets'),
+            GroupTypeChoices.TYPE_INTERFACE: _('interfaces'),
+        }.get(ctx['object'].type, _('values'))
         return ctx
 
 
@@ -325,7 +362,7 @@ class AccessMethodPanel(TypedAttributesPanel):
                 'text': _('Details are visible to the owner only'),
                 'tooltip': _(
                     'Access methods are personal. Administrators see that an access method exists, but cannot '
-                    'see or change it.'
+                    'see, change or delete it.'
                 ),
             }]
         notices = []

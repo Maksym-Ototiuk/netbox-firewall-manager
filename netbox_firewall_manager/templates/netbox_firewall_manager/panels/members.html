@@ -33,7 +33,8 @@
                     {{ counter }} value
                   {% plural %}
                     {{ counter }} values
-                  {% endblocktrans %}
+                  {% endblocktrans %}{% with excluded=member.nested.except_entry_count %}{% if excluded %},
+                    <span class="text-muted" data-bs-toggle="tooltip" title="{% trans "Values excluded inside this group (and its nested groups). They are not subtracted from its values here; the rules of policies apply them." %}">{% blocktrans trimmed %}{{ excluded }} excluded{% endblocktrans %}</span>{% endif %}{% endwith %}
                 {% elif warning %}
                   <span data-bs-toggle="tooltip" title="{{ warning }}">{{ warning }}</span>
                 {% else %}

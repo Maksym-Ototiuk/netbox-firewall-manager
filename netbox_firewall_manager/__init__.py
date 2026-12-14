@@ -26,9 +26,6 @@ class FirewallManagerConfig(PluginConfig):
         'previous_encryption_keys': [],
         # SSH keys of access methods must be protected by a passphrase
         'require_ssh_key_passphrase': True,
-        # Superusers may delete (revoke) the access methods of other users.
-        # They can never see or change them.
-        'superusers_can_revoke_access_methods': True,
         # Create the default objects and groups (the group "Internet") when
         # the plugin tables are created
         'create_default_objects': True,

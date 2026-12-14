@@ -1,8 +1,9 @@
 """
-Parsing and formatting of addresses and ports.
+Parsing and formatting of addresses, ports and interface names.
 
 Patterns use the NetBox syntax for bulk creation: `6[1-3]00` expands to
-6100, 6200 and 6300, `10.0.[1-3].0/24` to three networks.
+6100, 6200 and 6300, `10.0.[1-3].0/24` to three networks, `eth[0-3]` to
+four interface names.
 """
 
 import re
@@ -21,10 +22,12 @@ from utilities.forms.constants import (
 from utilities.forms.utils import expand_alphanumeric_pattern, expand_ipnetwork_pattern
 
 __all__ = (
+    'INTERFACE_NAME_MAX_LENGTH',
     'MAX_EXPANDED_ITEMS',
     'PORT_MAX',
     'PORT_MIN',
     'expand_address_patterns',
+    'expand_interface_patterns',
     'expand_port_patterns',
     'format_port_ranges',
     'max_prefixlen',
@@ -35,6 +38,7 @@ __all__ = (
     'parse_wildcard_mask',
     'port_range_bounds',
     'split_items',
+    'validate_interface_name',
 )
 
 PORT_MIN = 1
@@ -278,6 +282,56 @@ def expand_address_patterns(text):
             values.extend(expand_ipnetwork_pattern(item, 4))
         elif re.search(IP6_EXPANSION_PATTERN, item) and ':' in item:
             values.extend(expand_ipnetwork_pattern(item, 6))
+        else:
+            values.append(item)
+        _check_size(values)
+    return values
+
+
+#
+# Interface names
+#
+
+# Linux interface names are at most 15 characters long (IFNAMSIZ - 1)
+INTERFACE_NAME_MAX_LENGTH = 15
+
+# Characters that Linux does not allow in interface names, and quotes, which the firewall configurations cannot
+# hold either
+INTERFACE_NAME_INVALID = re.compile(r'[\s/:"\'\\]')
+
+
+def validate_interface_name(name):
+    """
+    Raise a ValidationError unless `name` is a valid Linux interface name:
+    1 to 15 printable ASCII characters, no whitespace, "/", ":" or quotes,
+    and not "." or "..".
+    """
+    if not name:
+        raise ValidationError(_('Enter the interface name.'))
+    if (
+        len(name) > INTERFACE_NAME_MAX_LENGTH
+        or name in ('.', '..')
+        or not name.isascii()
+        or not name.isprintable()
+        or INTERFACE_NAME_INVALID.search(name)
+    ):
+        raise ValidationError(
+            _(
+                '"{name}" is not a valid Linux interface name: use up to {length} characters, without spaces, '
+                '"/", ":" or quotes.'
+            ).format(name=name, length=INTERFACE_NAME_MAX_LENGTH)
+        )
+
+
+def expand_interface_patterns(text):
+    """
+    Expand a list of interface names with patterns, as NetBox does when it
+    creates interfaces: `eth[0-2], wg0` gives ['eth0', 'eth1', 'eth2', 'wg0'].
+    """
+    values = []
+    for item in split_items(text):
+        if re.search(ALPHANUMERIC_EXPANSION_PATTERN, item):
+            values.extend(str(value) for value in expand_alphanumeric_pattern(item))
         else:
             values.append(item)
         _check_size(values)
