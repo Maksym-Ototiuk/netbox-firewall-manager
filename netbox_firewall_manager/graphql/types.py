@@ -59,10 +59,6 @@ class FirewallObjectType(PrimaryObjectType):
     address_object: Annotated['FirewallObjectType', strawberry.lazy(LAZY)] | None
     targets: list[Annotated['FirewallObjectType', strawberry.lazy(LAZY)]]
 
-    # Interface
-    interface: Annotated['InterfaceType', strawberry.lazy('dcim.graphql.types')] | None
-    vm_interface: Annotated['VMInterfaceType', strawberry.lazy('virtualization.graphql.types')] | None
-
     memberships: list[Annotated['FirewallGroupMemberType', strawberry.lazy(LAZY)]]
 
 

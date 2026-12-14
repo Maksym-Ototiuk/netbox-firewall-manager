@@ -6,7 +6,6 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import View
 
-from dcim.models import Interface
 from extras.ui.panels import CustomFieldsPanel, TagsPanel
 from netbox.object_actions import (
     AddObject,
@@ -25,15 +24,9 @@ from netbox.views import generic
 from utilities.exceptions import AbortTransaction
 from utilities.forms import restrict_form_fields
 from utilities.views import GetRelatedModelsMixin, register_model_view
-from virtualization.models import VMInterface
 
 from . import crypto, filtersets, forms, models, tables
-from .choices import (
-    AddressTypeChoices,
-    InterfaceTypeChoices,
-    ObjectTypeChoices,
-    ServiceTypeChoices,
-)
+from .choices import AddressTypeChoices, ObjectTypeChoices, ServiceTypeChoices
 from .resolve import resolve_group
 from .ui.panels import (
     AccessMethodPanel,
@@ -144,8 +137,6 @@ def _object_queryset():
         'virtual_machine__primary_ip6',
         'ip_address',
         'address_object',
-        'interface__device',
-        'vm_interface__virtual_machine',
     )
 
 
@@ -204,8 +195,8 @@ class FirewallObjectBulkCreateView(generic.BulkCreateView):
     """
     Create many addresses, services or interfaces from a pattern: one object
     per value. The name of each object is rendered from the name field, where
-    {value} (and {protocol}, the service type, for services) are replaced.
-    Interfaces of a device or virtual machine are looked up by name on it.
+    {value} (and {protocol}, the service type, for services) are replaced;
+    without a name, the objects have none.
     """
 
     queryset = models.FirewallObject.objects.all()
@@ -222,38 +213,6 @@ class FirewallObjectBulkCreateView(generic.BulkCreateView):
             return expand_interface_patterns(pattern)
         return expand_address_patterns(pattern)
 
-    def _netbox_interfaces(self, form, request, interface_type, names):
-        """
-        {name: pk} of the interfaces of the device or virtual machine selected in the form, for the interface
-        names of the pattern. Every name must exist.
-        """
-        if interface_type == InterfaceTypeChoices.TYPE_DEVICE:
-            parent_field, model, message = 'device', Interface, _('Select the device of the interfaces.')
-        else:
-            parent_field, model, message = (
-                'virtual_machine', VMInterface, _('Select the virtual machine of the interfaces.')
-            )
-        parent_id = request.POST.get(parent_field, '')
-        if not parent_id.isdigit():
-            form.add_error(None, message)
-            raise AbortTransaction()
-        interfaces = dict(
-            model.objects.restrict(request.user, 'view')
-            .filter(**{f'{parent_field}_id': parent_id}, name__in=names)
-            .values_list('name', 'pk')
-        )
-        missing = [name for name in names if name not in interfaces]
-        if missing:
-            form.add_error(
-                'pattern',
-                _('Not found on the selected {parent} in NetBox: {names}').format(
-                    parent=model._meta.get_field(parent_field).verbose_name,
-                    names=', '.join(missing[:20]) + (', …' if len(missing) > 20 else ''),
-                ),
-            )
-            raise AbortTransaction()
-        return interfaces
-
     def _create_objects(self, form, request):
         try:
             values = self._expand(request)
@@ -265,26 +224,12 @@ class FirewallObjectBulkCreateView(generic.BulkCreateView):
             raise AbortTransaction()
 
         name_template = request.POST.get('name', '')
-        if len(values) > 1 and '{value}' not in name_template:
-            form.add_error(
-                None,
-                _('The pattern gives {count} values: use {{value}} in the name to give each object its own name.').format(
-                    count=len(values)
-                ),
-            )
-            raise AbortTransaction()
-
         service_type = request.POST.get('service_type') or ServiceTypeChoices.TYPE_TCP
-        interfaces = {}
-        if request.POST.get('type') == ObjectTypeChoices.TYPE_INTERFACE:
-            interface_type = request.POST.get('interface_type') or InterfaceTypeChoices.TYPE_NAME
-            if interface_type != InterfaceTypeChoices.TYPE_NAME:
-                interfaces = self._netbox_interfaces(form, request, interface_type, values)
         new_objects = []
         for value in values:
             data = request.POST.copy()
             data['name'] = name_template.replace('{value}', value).replace('{protocol}', service_type)
-            self._set_value(data, value, service_type, interfaces)
+            self._set_value(data, value, service_type)
 
             model_form = forms.FirewallObjectForm(data)
             restrict_form_fields(model_form, request.user)
@@ -297,23 +242,16 @@ class FirewallObjectBulkCreateView(generic.BulkCreateView):
         return new_objects
 
     @staticmethod
-    def _set_value(data, value, service_type, interfaces):
+    def _set_value(data, value, service_type):
         """
-        Set the value of one object in `data` (a copy of the submitted form): its port, interface or address.
+        Set the value of one object in `data` (a copy of the submitted form): its port, interface name or address.
         """
         object_type = data.get('type')
         if object_type == ObjectTypeChoices.TYPE_SERVICE:
             data['service_type'] = service_type
             data['ports'] = value
         elif object_type == ObjectTypeChoices.TYPE_INTERFACE:
-            interface_type = data.get('interface_type') or InterfaceTypeChoices.TYPE_NAME
-            data['interface_type'] = interface_type
-            if interface_type == InterfaceTypeChoices.TYPE_DEVICE:
-                data['interface'] = interfaces[value]
-            elif interface_type == InterfaceTypeChoices.TYPE_VIRTUAL_MACHINE:
-                data['vm_interface'] = interfaces[value]
-            else:
-                data['interface_name'] = value
+            data['interface_name'] = value
         else:
             data['address'] = value
             data.setdefault('address_type', AddressTypeChoices.TYPE_HOST)

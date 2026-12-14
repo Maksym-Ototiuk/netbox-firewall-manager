@@ -2,8 +2,7 @@
 Keep the calculated fields of groups up to date when their content changes:
 members are added or removed, objects of the plugin are edited, or NetBox
 objects that groups use change (IP addresses of interfaces, primary IPs of
-devices and virtual machines, prefixes, interfaces that interface objects
-use).
+devices and virtual machines, prefixes).
 """
 
 from django.contrib.contenttypes.models import ContentType
@@ -140,60 +139,3 @@ def virtual_machine_saved(sender, instance, **kwargs):
     if _is_raw(kwargs):
         return
     schedule_groups(groups_with_member(virtual_machine_id=instance.pk))
-
-
-#
-# Interfaces used by interface objects
-#
-
-# Field of FirewallObject that refers to each kind of interface, and the field of the interface that refers to its
-# device or virtual machine
-INTERFACE_LINKS = {
-    Interface: ('interface', 'device_id'),
-    VMInterface: ('vm_interface', 'virtual_machine_id'),
-}
-
-
-@receiver(pre_save, sender=Interface)
-@receiver(pre_save, sender=VMInterface)
-def interface_pre_save(sender, instance, **kwargs):
-    """
-    Remember the name and the device or virtual machine of an interface that
-    interface objects use, as they are in the database. One query, and only
-    for interfaces that are used.
-    """
-    if _is_raw(kwargs) or not instance.pk:
-        return
-    link, parent = INTERFACE_LINKS[sender]
-    instance._fwm_previous = (
-        FirewallObject.objects.filter(**{f'{link}_id': instance.pk})
-        .values_list(f'{link}__name', f'{link}__{parent}')
-        .first()
-    )
-
-
-@receiver(post_save, sender=Interface)
-@receiver(post_save, sender=VMInterface)
-def interface_saved(sender, instance, **kwargs):
-    """
-    A renamed interface renames the interface objects that use it: they are
-    saved with the new name, which records the change in their change log
-    and recalculates their groups. An interface moved to another device or
-    virtual machine recalculates the groups only.
-    """
-    previous = getattr(instance, '_fwm_previous', None)
-    if _is_raw(kwargs) or previous is None:
-        return
-    link, parent = INTERFACE_LINKS[sender]
-    previous_name, previous_parent = previous
-    objects = FirewallObject.objects.filter(**{link: instance})
-    if previous_name != instance.name:
-        for obj in objects:
-            obj.snapshot()
-            obj.interface_name = instance.name
-            obj._changelog_message = 'Interface renamed in NetBox: {old} → {new}'.format(
-                old=previous_name, new=instance.name
-            )
-            obj.save()
-    elif previous_parent != getattr(instance, parent):
-        schedule_objects(objects.values_list('pk', flat=True))

@@ -24,7 +24,6 @@ from virtualization.api.serializers import (
 from ..choices import (
     AddressTypeChoices,
     GroupTypeChoices,
-    InterfaceTypeChoices,
     ObjectTypeChoices,
     ServiceTypeChoices,
     TechnologyChoices,
@@ -112,11 +111,6 @@ class FirewallObjectSerializer(PrimaryModelSerializer):
     ip_address = IPAddressSerializer(nested=True, required=False, allow_null=True)
     address_object = NestedFirewallObjectSerializer(required=False, allow_null=True)
 
-    # Interface (the name of an interface of NetBox is taken from the interface)
-    interface_type = ChoiceField(choices=InterfaceTypeChoices, required=False, allow_blank=True)
-    interface = InterfaceSerializer(nested=True, required=False, allow_null=True)
-    vm_interface = VMInterfaceSerializer(nested=True, required=False, allow_null=True)
-
     # Calculated
     value = serializers.CharField(source='value_display', read_only=True)
     membership_count = RelatedObjectCountField('memberships')
@@ -130,8 +124,7 @@ class FirewallObjectSerializer(PrimaryModelSerializer):
             'membership_count',
         ]
         brief_fields = ('id', 'url', 'display', 'name', 'type', 'value', 'description')
-        # FirewallObject.clean() clears the fields of other types, normalizes addresses and sets the name of
-        # interfaces
+        # FirewallObject.clean() clears the fields of other types and normalizes addresses and interface names
         model_clean_fields = (*ADDRESS_FIELDS, *SERVICE_FIELDS, *TARGET_FIELDS, *INTERFACE_FIELDS)
 
     def validate_type(self, value):

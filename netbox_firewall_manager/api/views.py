@@ -31,7 +31,8 @@ class FirewallRoleViewSet(NetBoxModelViewSet):
 
 
 class FirewallObjectViewSet(NetBoxModelViewSet):
-    queryset = models.FirewallObject.objects.all()
+    # A target without a name is displayed by its device or virtual machine, also in brief mode (selection lists)
+    queryset = models.FirewallObject.objects.select_related('device', 'virtual_machine')
     serializer_class = FirewallObjectSerializer
     filterset_class = filtersets.FirewallObjectFilterSet
 

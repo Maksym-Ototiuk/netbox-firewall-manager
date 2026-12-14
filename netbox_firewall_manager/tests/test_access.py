@@ -48,7 +48,8 @@ def ed25519_key():
 
 
 def make_access_method(user, name='Key', key=None, **kwargs):
-    method = AccessMethod(user=user, name=name, type='ssh-key', username='fwm-deploy-user', **kwargs)
+    kwargs.setdefault('username', 'fwm-deploy-user')
+    method = AccessMethod(user=user, name=name, type='ssh-key', **kwargs)
     method.set_private_key(key or ed25519_key()[0])
     method.full_clean()
     method.save()
@@ -175,6 +176,19 @@ class AccessMethodModelTestCase(TestCase):
         with self.assertRaises(ValidationError):
             method.full_clean()
 
+    def test_privilege_escalation(self):
+        self.assertEqual(make_access_method(self.user).privilege_escalation, 'sudo')
+        with self.assertRaises(ValidationError) as cm:
+            make_access_method(self.user, name='Not root', privilege_escalation='root')
+        self.assertIn('privilege_escalation', cm.exception.message_dict)
+        method = make_access_method(self.user, name='Root', username='root', privilege_escalation='root')
+        self.assertEqual(method.get_privilege_escalation_display(), 'None: the SSH user is root')
+
+        token = AccessMethod(user=self.user, name='Token', type='api-token', privilege_escalation='sudo')
+        token.set_secret('abc123')
+        token.full_clean()
+        self.assertEqual(token.privilege_escalation, '')
+
     def test_get_access_method(self):
         target = make_target()
         self.assertEqual(get_access_method(self.user, target), (None, False))
@@ -206,7 +220,7 @@ class AccessMethodModelTestCase(TestCase):
 class AccessMethodViewTestCase(TestCase):
     """
     Access methods are managed by their owner without any NetBox permission.
-    Superusers see that they exist and may delete them, nothing more.
+    Superusers see that they exist, nothing more.
     """
 
     def setUp(self):
@@ -236,6 +250,20 @@ class AccessMethodViewTestCase(TestCase):
         self.assertEqual(change.user, self.user)
         for field in AccessMethod.PRIVATE_FIELDS:
             self.assertNotIn(field, change.postchange_data)
+
+    def test_privilege_escalation(self):
+        response = self.client.get(url('accessmethod_add'))
+        self.assertContains(response, '<option value="sudo" selected>sudo without password</option>', html=True)
+
+        response, _key, _blob = self._post_key(privilege_escalation='sudo-password')
+        self.assertHttpStatus(response, 302)
+        method = AccessMethod.objects.get(name='My key')
+        self.assertEqual(method.privilege_escalation, 'sudo-password')
+        self.assertContains(self.client.get(url('accessmethod', pk=method.pk)), 'sudo with password')
+
+        response, _key, _blob = self._post_key(name='Root key', privilege_escalation='root')
+        self.assertHttpStatus(response, 200)
+        self.assertContains(response, 'Without sudo, the SSH user must be root.')
 
     def test_key_without_passphrase(self):
         key, _blob = unencrypted_openssh_key()
@@ -334,6 +362,7 @@ class AccessMethodViewTestCase(TestCase):
         self.assertNotIn(method.fingerprint, content)
         self.assertNotIn(method.public_key.split()[1], content)
         self.assertNotIn(method.username, content)
+        self.assertNotIn('sudo without password', content)
         self.assertNotIn(url('accessmethod_edit', pk=method.pk), content)
         self.assertHttpStatus(self.admin_client.get(url('accessmethod_edit', pk=method.pk)), 404)
         data = {'type': 'ssh-key', 'name': 'Changed', 'username': 'root'}

@@ -17,7 +17,9 @@ README, *Upgrading*). The data of the plugin is lost.
   details, changes and deletes them; superusers see only that they exist.
   SSH keys must have a passphrase (setting `require_ssh_key_passphrase`).
   The key field lists the accepted and the rejected keys (DSA, FIDO, RSA
-  shorter than 2048 bits, PuTTY) in a tooltip.
+  shorter than 2048 bits, PuTTY) in a tooltip. Each SSH key tells how the
+  deployment becomes root: sudo without password (default), sudo with
+  password (asked for at deployment) or none (the SSH user is root).
 - Choice of the SSH key per target: a default key, keys selected for
   targets in the key form, and the panel *My access method* on target pages.
 - Command `manage.py firewall_manager_reencrypt` to change the encryption
@@ -26,16 +28,15 @@ README, *Upgrading*). The data of the plugin is lost.
   private, special-purpose and reserved networks) with its address objects,
   created with the plugin tables (setting `create_default_objects`).
 - *Bulk Create* buttons in the menu and on the object list.
-- Interface objects: an interface of a NetBox device or virtual machine, or
-  an interface name. Linked objects follow renamed and moved interfaces; the
-  NetBox interface, device or virtual machine cannot be deleted while an
-  object uses the interface.
+- Interface objects: names of network interfaces that are not in NetBox,
+  for the interface of rules.
 - Interface groups, compatible with UFW and nftables.
 - Bulk create of interface objects with the patterns of NetBox
-  (`eth[0-3]`).
+  (`wg[0-3]`).
 - Group pages count the excluded members of nested groups: the summary row
   *Excluded in nested groups* and *N values, M excluded* for nested groups
   in the member table.
+- Description column in the member table of groups.
 
 ### Changed
 
@@ -45,6 +46,11 @@ README, *Upgrading*). The data of the plugin is lost.
 - Bulk create of services: the service type (TCP, UDP or TCP/UDP) replaces
   the protocol.
 - Menu: the section *Organization* is now *Settings*; new section *Access*.
+- Object names are optional and need not be unique. An object without a
+  name is shown by its value (`TCP 80,...`). Bulk create no longer requires
+  `{value}` in the name.
+- CSV import: the host object of a target (`address_object`) is given by
+  its ID instead of its name.
 
 ### Removed
 

@@ -6,9 +6,9 @@ __all__ = (
     'AccessMethodTypeChoices',
     'AddressTypeChoices',
     'GroupTypeChoices',
-    'InterfaceTypeChoices',
     'ObjectTypeChoices',
     'PORT_SERVICE_TYPES',
+    'PrivilegeEscalationChoices',
     'ServiceTypeChoices',
     'TechnologyChoices',
 )
@@ -84,24 +84,6 @@ class ServiceTypeChoices(ChoiceSet):
     ]
 
 
-class InterfaceTypeChoices(ChoiceSet):
-    """
-    Where the name of an interface object comes from: an interface of a
-    NetBox device or virtual machine, or a name typed in (for hosts or
-    interfaces that are not in NetBox).
-    """
-
-    TYPE_DEVICE = 'device'
-    TYPE_VIRTUAL_MACHINE = 'virtual-machine'
-    TYPE_NAME = 'name'
-
-    CHOICES = [
-        (TYPE_DEVICE, _('Device interface')),
-        (TYPE_VIRTUAL_MACHINE, _('VM interface')),
-        (TYPE_NAME, _('Name')),
-    ]
-
-
 # Service types that hold a list of ports, and the protocols each of them
 # stands for
 PORT_SERVICE_TYPES = {
@@ -138,4 +120,20 @@ class AccessMethodTypeChoices(ChoiceSet):
     CHOICES = [
         (TYPE_SSH_KEY, _('SSH key'), 'blue'),
         (TYPE_API_TOKEN, _('API token'), 'purple'),
+    ]
+
+
+class PrivilegeEscalationChoices(ChoiceSet):
+    """
+    How the deployment becomes root on a target reached with an SSH key.
+    """
+
+    TYPE_SUDO = 'sudo'
+    TYPE_SUDO_PASSWORD = 'sudo-password'
+    TYPE_ROOT = 'root'
+
+    CHOICES = [
+        (TYPE_SUDO, _('sudo without password')),
+        (TYPE_SUDO_PASSWORD, _('sudo with password')),
+        (TYPE_ROOT, _('None: the SSH user is root')),
     ]

@@ -1,16 +1,15 @@
 from django import forms
 from django.utils.translation import gettext_lazy as _
 
-from dcim.models import Device, Interface
+from dcim.models import Device
 from ipam.models import IPAddress
 from netbox.forms import OrganizationalModelImportForm, PrimaryModelImportForm
 from utilities.forms.fields import CSVChoiceField, CSVModelChoiceField
-from virtualization.models import VirtualMachine, VMInterface
+from virtualization.models import VirtualMachine
 
 from ..choices import (
     AddressTypeChoices,
     GroupTypeChoices,
-    InterfaceTypeChoices,
     ObjectTypeChoices,
     ServiceTypeChoices,
     TechnologyChoices,
@@ -95,14 +94,14 @@ class FirewallObjectImportForm(PrimaryModelImportForm):
         queryset=Device.objects.all(),
         required=False,
         to_field_name='name',
-        help_text=_('Targets, and interfaces of type device: name of the device'),
+        help_text=_('Targets: name of the device'),
     )
     virtual_machine = CSVModelChoiceField(
         label=_('Virtual machine'),
         queryset=VirtualMachine.objects.all(),
         required=False,
         to_field_name='name',
-        help_text=_('Targets, and interfaces of type virtual-machine: name of the virtual machine'),
+        help_text=_('Targets: name of the virtual machine'),
     )
     ip_address = CSVModelChoiceField(
         label=_('IP address'),
@@ -117,33 +116,13 @@ class FirewallObjectImportForm(PrimaryModelImportForm):
             type=ObjectTypeChoices.TYPE_ADDRESS, address_type=AddressTypeChoices.TYPE_HOST
         ),
         required=False,
-        to_field_name='name',
-        help_text=_('Targets: name of the host address object used as management address'),
-    )
-    interface_type = CSVChoiceField(
-        label=_('Interface type'),
-        choices=InterfaceTypeChoices,
-        required=False,
-        help_text=_('Interfaces: device, virtual-machine or name'),
-    )
-    interface = CSVModelChoiceField(
-        label=_('Interface'),
-        queryset=Interface.objects.all(),
-        required=False,
-        to_field_name='name',
-        help_text=_('Interfaces of type device: name of the interface of the device'),
-    )
-    vm_interface = CSVModelChoiceField(
-        label=_('VM interface'),
-        queryset=VMInterface.objects.all(),
-        required=False,
-        to_field_name='name',
-        help_text=_('Interfaces of type virtual-machine: name of the interface of the virtual machine'),
+        to_field_name='pk',
+        help_text=_('Targets: ID of the host address object used as management address'),
     )
     interface_name = forms.CharField(
         label=_('Interface name'),
         required=False,
-        help_text=_('Interfaces of type name: the Linux interface name, for example eth0'),
+        help_text=_('Interfaces: the Linux interface name, for example wg0'),
     )
 
     class Meta:
@@ -161,17 +140,6 @@ class FirewallObjectImportForm(PrimaryModelImportForm):
             'comments',
             'tags',
         )
-
-    def __init__(self, data=None, *args, **kwargs):
-        super().__init__(data, *args, **kwargs)
-        if data:
-            # Interfaces are found by name on the device or virtual machine of the row
-            self.fields['interface'].queryset = Interface.objects.filter(
-                **self.get_related_filter('device', 'device', data.get('device'))
-            )
-            self.fields['vm_interface'].queryset = VMInterface.objects.filter(
-                **self.get_related_filter('virtual_machine', 'virtual_machine', data.get('virtual_machine'))
-            )
 
     def clean(self):
         super().clean()

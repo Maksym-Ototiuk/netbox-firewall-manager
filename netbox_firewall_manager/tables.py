@@ -19,6 +19,21 @@ __all__ = (
 )
 
 
+class ObjectNameColumn(tables.Column):
+    """
+    The name of an object, or its value when it has no name (see
+    FirewallObject.__str__()).
+    """
+
+    def __init__(self, *args, **kwargs):
+        # Render objects without a name too
+        kwargs.setdefault('empty_values', ())
+        super().__init__(*args, **kwargs)
+
+    def render(self, record):
+        return str(record)
+
+
 class FirewallRoleTable(OrganizationalModelTable):
     name = tables.Column(
         verbose_name=_('Name'),
@@ -63,7 +78,7 @@ class FirewallRoleTable(OrganizationalModelTable):
 
 
 class FirewallObjectTable(PrimaryModelTable):
-    name = tables.Column(
+    name = ObjectNameColumn(
         verbose_name=_('Name'),
         linkify=True,
     )
@@ -95,20 +110,9 @@ class FirewallObjectTable(PrimaryModelTable):
         verbose_name=_('Virtual machine'),
         linkify=True,
     )
-    interface_type = columns.ChoiceFieldColumn(
-        verbose_name=_('Interface type'),
-    )
     interface_name = tables.Column(
         verbose_name=_('Interface name'),
         attrs={'td': {'class': 'font-monospace'}},
-    )
-    interface = tables.Column(
-        verbose_name=_('Interface'),
-        linkify=True,
-    )
-    vm_interface = tables.Column(
-        verbose_name=_('VM interface'),
-        linkify=True,
     )
     tags = columns.TagColumn(
         url_name='plugins:netbox_firewall_manager:firewallobject_list',
@@ -128,10 +132,7 @@ class FirewallObjectTable(PrimaryModelTable):
             'technology',
             'device',
             'virtual_machine',
-            'interface_type',
             'interface_name',
-            'interface',
-            'vm_interface',
             'description',
             'owner',
             'comments',

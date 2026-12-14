@@ -267,7 +267,7 @@ def object_entries(obj):
     if obj.type == ObjectTypeChoices.TYPE_SERVICE:
         return [Entry(key=e, label=e, family=None, kind='service') for e in obj.service_entries]
     if obj.type == ObjectTypeChoices.TYPE_TARGET:
-        return [Entry(key=f'target:{obj.pk}', label=obj.name, family=None, kind='target')]
+        return [Entry(key=f'target:{obj.pk}', label=str(obj), family=None, kind='target')]
     if obj.type == ObjectTypeChoices.TYPE_INTERFACE:
         return _interface_entries(obj)
     return []
@@ -275,19 +275,11 @@ def object_entries(obj):
 
 def _interface_entries(obj):
     """
-    The entry of an interface object. The key holds the device or virtual
-    machine of a NetBox interface: the same name on two devices is not a
-    duplicate, and renaming or moving the interface changes the hash.
+    The entry of an interface object: its interface name.
     """
     if not obj.interface_name:
         return []
-    if obj.interface_id is not None:
-        scope = f'device:{obj.interface.device_id}'
-    elif obj.vm_interface_id is not None:
-        scope = f'vm:{obj.vm_interface.virtual_machine_id}'
-    else:
-        scope = 'name'
-    return [Entry(key=f'{scope}:{obj.interface_name}', label=obj.interface_display, family=None, kind='interface')]
+    return [Entry(key=f'name:{obj.interface_name}', label=obj.interface_name, family=None, kind='interface')]
 
 
 def _ip_entries(ip_addresses):
@@ -328,8 +320,6 @@ def _members_queryset(group):
         'member_object__virtual_machine__primary_ip6',
         'member_object__ip_address',
         'member_object__address_object',
-        'member_object__interface__device',
-        'member_object__vm_interface__virtual_machine',
         'member_group',
         'ip_address',
         'prefix',

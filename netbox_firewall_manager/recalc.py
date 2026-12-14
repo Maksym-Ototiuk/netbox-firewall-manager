@@ -61,10 +61,8 @@ def schedule_groups(group_ids):
 
 def schedule_objects(object_ids):
     """
-    The values of the given objects changed (an object was edited, or a
-    NetBox interface that an interface object uses was renamed or moved):
-    recalculate the groups that contain them after the current transaction
-    is committed.
+    The values of the given objects changed: recalculate the groups that
+    contain them after the current transaction is committed.
 
     Policies (planned) will be marked for recalculation here as well.
     """

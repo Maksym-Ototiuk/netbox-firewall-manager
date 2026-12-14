@@ -4,9 +4,7 @@ from django.db.backends.postgresql.psycopg_any import NumericRange
 from django.db.models import ProtectedError
 from django.test import TestCase
 
-from dcim.models import Interface
 from utilities.testing import create_test_device, create_test_virtualmachine
-from virtualization.models import VMInterface
 
 from .helpers import (
     add_member,
@@ -67,10 +65,34 @@ class AddressObjectTestCase(TestCase):
         self.assertIsNone(obj.ports)
         self.assertEqual(obj.technology, '')
 
-    def test_unique_name_case_insensitive(self):
+    def test_name_optional_and_not_unique(self):
         make_address('Host', netaddr.IPNetwork('10.0.0.1/32'))
-        with self.assertRaises(ValidationError):
-            make_address('HOST', netaddr.IPNetwork('10.0.0.2/32'))
+        make_address('HOST', netaddr.IPNetwork('10.0.0.2/32'))
+        first = make_address('', netaddr.IPNetwork('10.0.0.0/24'), address_type='network')
+        second = make_address('', netaddr.IPNetwork('10.0.0.0/24'), address_type='network')
+        self.assertEqual((str(first), str(second)), ('10.0.0.0/24', '10.0.0.0/24'))
+        self.assertEqual(FirewallObject.objects.filter(name__iexact='host').count(), 2)
+
+    def test_str_without_name(self):
+        host = make_address('Management', netaddr.IPNetwork('192.0.2.10/32'))
+        cases = (
+            (make_object(name='', type='target', technology='ufw', address_object=host,
+                         device=create_test_device('srv1')), 'srv1'),
+            (make_object(name='', type='target', technology='nftables', address_object=host),
+             'nftables 192.0.2.10:22'),
+            (make_address('', netaddr.IPNetwork('10.0.0.1/32')), '10.0.0.1'),
+            (make_address('', netaddr.IPNetwork('10.0.0.10/32'), address_type='range',
+                          end_address=netaddr.IPNetwork('10.0.0.20/32')), '10.0.0.10-10.0.0.20'),
+            (make_service('', ports=parse_port_ranges('443')), 'TCP 443'),
+            (make_service('', ports=parse_port_ranges('80,443,8000-8100')), 'TCP 80,...'),
+            (make_service('', service_type='tcp-udp', ports=parse_port_ranges('53')), 'TCP/UDP 53'),
+            (make_service('', service_type='icmp', icmp_type=8), 'ICMP type 8'),
+            (make_interface('', 'wg0'), 'wg0'),
+            (make_address('Named', netaddr.IPNetwork('10.0.0.2/32')), 'Named'),
+        )
+        for obj, expected in cases:
+            with self.subTest(expected):
+                self.assertEqual(str(obj), expected)
 
 
 class ServiceObjectTestCase(TestCase):
@@ -134,7 +156,6 @@ class TargetObjectTestCase(TestCase):
             make_object(name='Server', type='target', technology='ufw', address_object=net)
 
     def test_device_and_vm_exclusive(self):
-        from utilities.testing import create_test_virtualmachine
 
         device = create_test_device('Device 1')
         vm = create_test_virtualmachine('VM 1')
@@ -224,7 +245,6 @@ class InterfaceObjectTestCase(TestCase):
         obj = make_interface('Uplink', ' wg0 ')
         self.assertEqual(obj.interface_name, 'wg0')
         self.assertEqual(obj.value_display, 'wg0')
-        self.assertIsNone(obj.interface_parent)
 
     def test_invalid_name(self):
         for name in ('', 'a' * 16, 'eth 0', 'eth0:1', 'a/b'):
@@ -233,63 +253,15 @@ class InterfaceObjectTestCase(TestCase):
                     make_interface(f'Interface {name}', name)
                 self.assertIn('interface_name', cm.exception.message_dict)
 
-    def test_device_interface(self):
-        device = create_test_device('Device 1')
-        interface = Interface.objects.create(device=device, name='ens3', type='1000base-t')
-        obj = make_interface('Server ens3', interface=interface, interface_name='ignored', device=device)
-        self.assertEqual(obj.interface_name, 'ens3')
-        self.assertEqual(obj.value_display, 'ens3 (Device 1)')
-        self.assertEqual(obj.interface_parent, device)
-        # The device of the form only narrows the choice of interfaces
-        self.assertIsNone(obj.device)
-
-    def test_vm_interface(self):
-        machine = create_test_virtualmachine('VM 1')
-        interface = VMInterface.objects.create(virtual_machine=machine, name='eth1')
-        obj = make_interface('VM eth1', vm_interface=interface)
-        self.assertEqual(obj.interface_name, 'eth1')
-        self.assertEqual(obj.value_display, 'eth1 (VM 1)')
-        self.assertIsNone(obj.interface)
-
-    def test_interface_required(self):
-        with self.assertRaises(ValidationError) as cm:
-            make_object(name='No interface', type='interface', interface_type='device')
-        self.assertIn('interface', cm.exception.message_dict)
-        with self.assertRaises(ValidationError) as cm:
-            make_object(name='No type', type='interface', interface_name='eth0')
-        self.assertIn('interface_type', cm.exception.message_dict)
-
-    def test_netbox_name_must_be_a_linux_name(self):
-        device = create_test_device('Switch 1')
-        interface = Interface.objects.create(device=device, name='GigabitEthernet1/0/1', type='1000base-t')
-        with self.assertRaises(ValidationError) as cm:
-            make_interface('Switch port', interface=interface)
-        self.assertIn('interface', cm.exception.message_dict)
-
     def test_fields_of_other_types_cleared(self):
         obj = make_object(
-            name='eth0', type='interface', interface_type='name', interface_name='eth0',
+            name='eth0', type='interface', interface_name='eth0',
             address_type='host', service_type='tcp', technology='ufw', management_port=22,
         )
         self.assertEqual((obj.address_type, obj.service_type, obj.technology), ('', '', ''))
         self.assertIsNone(obj.management_port)
-        host = make_address('Host', netaddr.IPNetwork('10.0.0.1/32'), interface_type='name', interface_name='eth0')
-        self.assertEqual((host.interface_type, host.interface_name), ('', ''))
-
-    def test_netbox_objects_protected(self):
-        device = create_test_device('Device 1')
-        interface = Interface.objects.create(device=device, name='eth0', type='1000base-t')
-        machine = create_test_virtualmachine('VM 1')
-        vm_interface = VMInterface.objects.create(virtual_machine=machine, name='eth0')
-        objects = [make_interface('Device eth0', interface=interface), make_interface('VM eth0', vm_interface=vm_interface)]
-        for netbox_object in (interface, device, vm_interface, machine):
-            with self.subTest(str(netbox_object)):
-                with self.assertRaises(ProtectedError):
-                    netbox_object.delete()
-        for obj in objects:
-            obj.delete()
-        device.delete()
-        machine.delete()
+        host = make_address('Host', netaddr.IPNetwork('10.0.0.1/32'), interface_name='eth0')
+        self.assertEqual(host.interface_name, '')
 
     def test_interface_groups(self):
         eth0 = make_interface('eth0', 'eth0')

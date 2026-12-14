@@ -1,18 +1,10 @@
-import uuid
-from unittest import mock
 
 import netaddr
-from django.db import connection
-from django.test import RequestFactory, TestCase
-from django.test.utils import CaptureQueriesContext
+from django.test import TestCase
 
-from core.models import ObjectChange
 from dcim.models import Interface
 from ipam.models import IPAddress, Prefix
-from netbox.context_managers import event_tracking
-from users.models import User
-from utilities.testing import create_test_device, create_test_virtualmachine
-from virtualization.models import VMInterface
+from utilities.testing import create_test_device
 
 from .helpers import (
     add_member,
@@ -22,7 +14,7 @@ from .helpers import (
     make_object,
     make_service,
 )
-from netbox_firewall_manager.models import FirewallGroup, FirewallObject
+from netbox_firewall_manager.models import FirewallGroup
 from netbox_firewall_manager.resolve import resolve_group
 from netbox_firewall_manager.utils import parse_port_ranges
 
@@ -265,17 +257,26 @@ def net(value):
 class InterfaceGroupTestCase(TestCase):
 
     def test_entries_and_duplicates(self):
-        device = create_test_device('Device 1')
-        eth0 = Interface.objects.create(device=device, name='eth0', type='1000base-t')
         group = make_group('Uplinks', type='interface')
         add_member(group, member_object=make_interface('Name eth0', 'eth0'))
         add_member(group, member_object=make_interface('Also eth0', 'eth0'))
-        add_member(group, member_object=make_interface('Device eth0', interface=eth0))
+        add_member(group, member_object=make_interface('', 'wg0'))
 
         result = resolve_group(group)
-        self.assertEqual(labels(result.include_entries), ['eth0', 'eth0', 'eth0 (Device 1)'])
-        # The same name on a device is another interface
+        self.assertEqual(labels(result.include_entries), ['eth0', 'eth0', 'wg0'])
         self.assertEqual(result.duplicates, {'eth0': 2})
+
+    def test_renamed_object_changes_hash(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            obj = make_interface('Tunnel', 'wg0')
+            group = make_group('Tunnels', type='interface')
+            add_member(group, member_object=obj)
+        before = FirewallGroup.objects.get(pk=group.pk).content_hash
+        with self.captureOnCommitCallbacks(execute=True):
+            obj.interface_name = 'wg1'
+            obj.full_clean()
+            obj.save()
+        self.assertNotEqual(FirewallGroup.objects.get(pk=group.pk).content_hash, before)
 
     def test_compliance(self):
         with self.captureOnCommitCallbacks(execute=True):
@@ -329,80 +330,3 @@ class NestedExceptTestCase(TestCase):
         result = resolve_group(parent)
         self.assertEqual(result.nested_except_members, 0)
         self.assertNotIn('Excluded in nested groups', [row['label'] for row in result.summary])
-
-
-def _request(user):
-    request = RequestFactory().get('/')
-    request.id = uuid.uuid4()
-    request.user = user
-    return request
-
-
-class InterfaceSignalTestCase(TestCase):
-    """
-    Interface objects follow the NetBox interfaces they use.
-    """
-
-    def setUp(self):
-        self.device = create_test_device('Device 1')
-        self.eth0 = Interface.objects.create(device=self.device, name='eth0', type='1000base-t')
-        with self.captureOnCommitCallbacks(execute=True):
-            self.obj = make_interface('Uplink', interface=self.eth0)
-            self.group = make_group('Uplinks', type='interface')
-            add_member(self.group, member_object=self.obj)
-
-    def group_hash(self):
-        return FirewallGroup.objects.get(pk=self.group.pk).content_hash
-
-    def test_renamed(self):
-        before = self.group_hash()
-        user = User.objects.create_user(username='renamer')
-        with self.captureOnCommitCallbacks(execute=True), event_tracking(_request(user)):
-            self.eth0.snapshot()
-            self.eth0.name = 'ens3'
-            self.eth0.save()
-
-        self.assertEqual(FirewallObject.objects.get(pk=self.obj.pk).interface_name, 'ens3')
-        self.assertNotEqual(self.group_hash(), before)
-        change = ObjectChange.objects.get(changed_object_id=self.obj.pk, changed_object_type__model='firewallobject')
-        self.assertEqual(change.user, user)
-        self.assertEqual(change.message, 'Interface renamed in NetBox: eth0 → ens3')
-        self.assertEqual(change.postchange_data['interface_name'], 'ens3')
-
-    def test_moved(self):
-        before = self.group_hash()
-        with self.captureOnCommitCallbacks(execute=True):
-            self.eth0.device = create_test_device('Device 2')
-            self.eth0.save()
-        self.assertEqual(FirewallObject.objects.get(pk=self.obj.pk).interface_name, 'eth0')
-        self.assertNotEqual(self.group_hash(), before)
-
-    def test_other_changes(self):
-        last_updated = FirewallObject.objects.get(pk=self.obj.pk).last_updated
-        with mock.patch('netbox_firewall_manager.signals.schedule_objects') as schedule:
-            self.eth0.description = 'Uplink'
-            self.eth0.save()
-        schedule.assert_not_called()
-        self.assertEqual(FirewallObject.objects.get(pk=self.obj.pk).last_updated, last_updated)
-
-    def test_unused_interface(self):
-        eth1 = Interface.objects.create(device=self.device, name='eth1', type='1000base-t')
-        with CaptureQueriesContext(connection) as queries:
-            eth1.name = 'eth2'
-            eth1.save()
-        # One query finds that no interface object uses the interface
-        plugin_queries = [q for q in queries.captured_queries if 'netbox_firewall_manager' in q['sql']]
-        self.assertEqual(len(plugin_queries), 1)
-
-    def test_vm_interface_renamed(self):
-        machine = create_test_virtualmachine('VM 1')
-        interface = VMInterface.objects.create(virtual_machine=machine, name='eth0')
-        with self.captureOnCommitCallbacks(execute=True):
-            obj = make_interface('VM uplink', vm_interface=interface)
-            add_member(self.group, member_object=obj)
-        before = self.group_hash()
-        with self.captureOnCommitCallbacks(execute=True):
-            interface.name = 'eth1'
-            interface.save()
-        self.assertEqual(FirewallObject.objects.get(pk=obj.pk).interface_name, 'eth1')
-        self.assertNotEqual(self.group_hash(), before)

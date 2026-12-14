@@ -12,7 +12,6 @@ from utilities.forms.rendering import FieldSet
 from ..choices import (
     AddressTypeChoices,
     GroupTypeChoices,
-    InterfaceTypeChoices,
     ObjectTypeChoices,
     ServiceTypeChoices,
     TechnologyChoices,
@@ -51,7 +50,7 @@ class FirewallObjectFilterForm(PrimaryModelFilterSetForm):
         FieldSet('address_type', name=_('Address')),
         FieldSet('service_type', name=_('Service')),
         FieldSet('technology', name=_('Target')),
-        FieldSet('interface_type', 'interface_name', name=_('Interface')),
+        FieldSet('interface_name', name=_('Interface')),
         FieldSet('owner_group_id', 'owner_id', name=_('Ownership')),
     )
     type = forms.MultipleChoiceField(
@@ -78,11 +77,6 @@ class FirewallObjectFilterForm(PrimaryModelFilterSetForm):
     technology = forms.MultipleChoiceField(
         label=_('Firewall'),
         choices=TechnologyChoices,
-        required=False,
-    )
-    interface_type = forms.MultipleChoiceField(
-        label=_('Interface type'),
-        choices=InterfaceTypeChoices,
         required=False,
     )
     interface_name = forms.CharField(

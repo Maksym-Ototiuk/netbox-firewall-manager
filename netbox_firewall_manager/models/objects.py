@@ -3,7 +3,6 @@ from django.contrib.postgres.fields import ArrayField, IntegerRangeField
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
-from django.db.models.functions import Lower
 from django.utils.translation import gettext_lazy as _
 
 from ipam.fields import IPAddressField
@@ -12,7 +11,6 @@ from netbox.models import PrimaryModel
 from ..choices import (
     PORT_SERVICE_TYPES,
     AddressTypeChoices,
-    InterfaceTypeChoices,
     ObjectTypeChoices,
     ServiceTypeChoices,
     TechnologyChoices,
@@ -53,7 +51,7 @@ TARGET_FIELDS = (
     'address_object',
     'management_port',
 )
-INTERFACE_FIELDS = ('interface_type', 'interface', 'vm_interface', 'interface_name')
+INTERFACE_FIELDS = ('interface_name',)
 FIELDS_BY_TYPE = {
     ObjectTypeChoices.TYPE_ADDRESS: ADDRESS_FIELDS,
     ObjectTypeChoices.TYPE_SERVICE: SERVICE_FIELDS,
@@ -88,14 +86,17 @@ class FirewallObject(PrimaryModel):
     - service: TCP, UDP or TCP/UDP ports, ICMP/ICMPv6 type and code, or an
       IP protocol number;
     - target: a host on which policies are installed;
-    - interface: the name of a network interface, for the interface of
-      rules: an interface of a NetBox device or virtual machine, or a name
-      typed in for hosts and interfaces that are not in NetBox.
+    - interface: the name of a network interface that is not in NetBox, for
+      the interface of rules (rules use the interfaces of NetBox directly).
+
+    The name is optional and not unique: an object without a name is shown
+    by its value (see __str__()).
     """
 
     name = models.CharField(
         verbose_name=_('name'),
         max_length=100,
+        blank=True,
     )
     type = models.CharField(
         verbose_name=_('type'),
@@ -230,39 +231,11 @@ class FirewallObject(PrimaryModel):
     #
     # Interface
     #
-    interface_type = models.CharField(
-        verbose_name=_('interface type'),
-        max_length=30,
-        choices=InterfaceTypeChoices,
-        blank=True,
-    )
-    # NetBox does not delete an interface (or its device or virtual machine) while an object uses it
-    interface = models.ForeignKey(
-        to='dcim.Interface',
-        on_delete=models.PROTECT,
-        related_name='+',
-        blank=True,
-        null=True,
-        verbose_name=_('interface'),
-        help_text=_('Interface of a NetBox device'),
-    )
-    vm_interface = models.ForeignKey(
-        to='virtualization.VMInterface',
-        on_delete=models.PROTECT,
-        related_name='+',
-        blank=True,
-        null=True,
-        verbose_name=_('VM interface'),
-        help_text=_('Interface of a NetBox virtual machine'),
-    )
     interface_name = models.CharField(
         verbose_name=_('interface name'),
         max_length=64,
         blank=True,
-        help_text=_(
-            'Linux interface name, for example eth0. For an interface of NetBox, its name (kept up to date '
-            'when the interface is renamed).'
-        ),
+        help_text=_('Linux interface name, for example wg0'),
     )
 
     clone_fields = (
@@ -274,23 +247,17 @@ class FirewallObject(PrimaryModel):
         'service_type',
         'technology',
         'management_port',
-        'interface_type',
     )
 
     class Meta:
-        ordering = ('name',)
-        constraints = (
-            models.UniqueConstraint(
-                Lower('name'),
-                name='%(app_label)s_%(class)s_unique_name',
-                violation_error_message=_('An object with this name already exists.'),
-            ),
-        )
+        ordering = ('name', 'pk')
         verbose_name = _('object')
         verbose_name_plural = _('objects')
 
     def __str__(self):
-        return self.name
+        if self.name:
+            return self.name
+        return self.value_summary or _('Object {id}').format(id=self.pk)
 
     def get_type_color(self):
         return ObjectTypeChoices.colors.get(self.type)
@@ -468,32 +435,13 @@ class FirewallObject(PrimaryModel):
 
     def _clean_interface(self):
         """
-        An interface object takes its name from the selected NetBox interface,
-        or from the name typed in. The name must be a valid Linux interface
-        name.
+        The name of an interface object must be a valid Linux interface name.
         """
-        if not self.interface_type:
-            raise ValidationError({'interface_type': _('Select the interface type.')})
-        if self.interface_type == InterfaceTypeChoices.TYPE_DEVICE:
-            self.vm_interface = None
-            if self.interface is None:
-                raise ValidationError({'interface': _('Select the interface.')})
-            self.interface_name = self.interface.name
-            field = 'interface'
-        elif self.interface_type == InterfaceTypeChoices.TYPE_VIRTUAL_MACHINE:
-            self.interface = None
-            if self.vm_interface is None:
-                raise ValidationError({'vm_interface': _('Select the VM interface.')})
-            self.interface_name = self.vm_interface.name
-            field = 'vm_interface'
-        else:
-            self.interface = self.vm_interface = None
-            self.interface_name = (self.interface_name or '').strip()
-            field = 'interface_name'
+        self.interface_name = (self.interface_name or '').strip()
         try:
             validate_interface_name(self.interface_name)
         except ValidationError as e:
-            raise ValidationError({field: e.messages})
+            raise ValidationError({'interface_name': e.messages})
 
     #
     # Display
@@ -612,43 +560,6 @@ class FirewallObject(PrimaryModel):
         return f'{technology} {address}:{self.management_port or DEFAULT_MANAGEMENT_PORT}'.strip()
 
     @property
-    def interface_parent(self):
-        """
-        The NetBox device or virtual machine of an interface object, or None.
-        """
-        if self.type != ObjectTypeChoices.TYPE_INTERFACE:
-            return None
-        if self.interface is not None:
-            return self.interface.device
-        if self.vm_interface is not None:
-            return self.vm_interface.virtual_machine
-        return None
-
-    @property
-    def interface_display(self):
-        """
-        The interface name, followed by its device or virtual machine: "eth0 (server1)".
-        """
-        if self.type != ObjectTypeChoices.TYPE_INTERFACE:
-            return ''
-        parent = self.interface_parent
-        return f'{self.interface_name} ({parent})' if parent is not None else self.interface_name
-
-    @property
-    def has_valid_interface_name(self):
-        """
-        False if the name of an interface object is not a valid Linux interface
-        name (an interface of NetBox can be renamed after the object was saved).
-        """
-        if self.type != ObjectTypeChoices.TYPE_INTERFACE:
-            return True
-        try:
-            validate_interface_name(self.interface_name)
-        except ValidationError:
-            return False
-        return True
-
-    @property
     def value_display(self):
         """
         The value of the object in one line, for tables.
@@ -660,5 +571,20 @@ class FirewallObject(PrimaryModel):
         if self.type == ObjectTypeChoices.TYPE_TARGET:
             return self.target_display
         if self.type == ObjectTypeChoices.TYPE_INTERFACE:
-            return self.interface_display
+            return self.interface_name
         return ''
+
+    @property
+    def value_summary(self):
+        """
+        The value in short, which stands for the name of an object without
+        one: the first value, followed by ",..." when there are more
+        ("TCP 80,..."). A target is shown by its device or virtual machine.
+        """
+        if self.type == ObjectTypeChoices.TYPE_SERVICE and self.service_type in PORT_SERVICE_TYPES:
+            ports = format_port_ranges(self.ports or []).split(',')
+            more = ',...' if len(ports) > 1 else ''
+            return f'{self.get_service_type_display()} {ports[0]}{more}'.strip()
+        if self.type == ObjectTypeChoices.TYPE_TARGET and (self.device_id or self.virtual_machine_id):
+            return str(self.device or self.virtual_machine)
+        return self.value_display

@@ -10,7 +10,11 @@ from utilities.forms.fields import DynamicModelMultipleChoiceField
 from utilities.forms.rendering import FieldSet
 
 from .. import crypto
-from ..choices import AccessMethodTypeChoices, ObjectTypeChoices
+from ..choices import (
+    AccessMethodTypeChoices,
+    ObjectTypeChoices,
+    PrivilegeEscalationChoices,
+)
 from ..models import AccessMethod, FirewallObject, TargetAccess
 from ..sshkeys import parse_private_key
 
@@ -59,6 +63,16 @@ class AccessMethodForm(forms.ModelForm):
         initial=AccessMethodTypeChoices.TYPE_SSH_KEY,
         widget=forms.HiddenInput(),
     )
+    privilege_escalation = forms.ChoiceField(
+        label=_('Privilege escalation'),
+        choices=PrivilegeEscalationChoices,
+        initial=PrivilegeEscalationChoices.TYPE_SUDO,
+        required=False,
+        help_text=_(
+            'How the deployment becomes root on the targets. A sudo password is asked for at deployment and '
+            'never stored.'
+        ),
+    )
     private_key = forms.CharField(
         label=_('Private key'),
         required=False,
@@ -84,7 +98,7 @@ class AccessMethodForm(forms.ModelForm):
 
     class Meta:
         model = AccessMethod
-        fields = ('name', 'type', 'username', 'is_default', 'description')
+        fields = ('name', 'type', 'username', 'privilege_escalation', 'is_default', 'description')
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -138,7 +152,10 @@ class AccessMethodForm(forms.ModelForm):
                 TargetAccess.objects.filter(access_method=self.instance).values_list('target_id', flat=True)
             )
         self.fieldsets = (
-            FieldSet('name', 'username', 'private_key', 'is_default', 'description', name=_('SSH key')),
+            FieldSet(
+                'name', 'username', 'privilege_escalation', 'private_key', 'is_default', 'description',
+                name=_('SSH key'),
+            ),
             FieldSet('targets', name=_('Targets')),
         )
 
@@ -146,6 +163,7 @@ class AccessMethodForm(forms.ModelForm):
         del self.fields['private_key']
         del self.fields['targets']
         del self.fields['is_default']
+        del self.fields['privilege_escalation']
         self.fields['username'].help_text = _('Optional: the user the token belongs to, if the system needs it')
         if self.instance.pk:
             self.fields['token'].help_text = _('Leave empty to keep the current token.') + ' ' + str(

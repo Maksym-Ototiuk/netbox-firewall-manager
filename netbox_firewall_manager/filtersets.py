@@ -17,7 +17,6 @@ from .choices import (
     AccessMethodTypeChoices,
     AddressTypeChoices,
     GroupTypeChoices,
-    InterfaceTypeChoices,
     ObjectTypeChoices,
     ServiceTypeChoices,
     TechnologyChoices,
@@ -85,17 +84,6 @@ class FirewallObjectFilterSet(PrimaryModelFilterSet):
     address_object_id = django_filters.ModelMultipleChoiceFilter(
         queryset=FirewallObject.objects.all(),
         label=_('Address object (ID)'),
-    )
-    interface_type = django_filters.MultipleChoiceFilter(
-        choices=InterfaceTypeChoices,
-    )
-    interface_id = django_filters.ModelMultipleChoiceFilter(
-        queryset=Interface.objects.all(),
-        label=_('Interface (ID)'),
-    )
-    vm_interface_id = django_filters.ModelMultipleChoiceFilter(
-        queryset=VMInterface.objects.all(),
-        label=_('VM interface (ID)'),
     )
     group_id = django_filters.ModelMultipleChoiceFilter(
         field_name='memberships__group',

@@ -2,18 +2,15 @@ from django import forms
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 
-from dcim.models import Device
 from netbox.forms import PrimaryModelForm
 from utilities.forms.fields import DynamicModelChoiceField
 from utilities.forms.rendering import FieldSet
 from utilities.forms.utils import get_field_value
 from utilities.forms.widgets import HTMXSelect
-from virtualization.models import VirtualMachine
 
 from ..choices import (
     PORT_SERVICE_TYPES,
     AddressTypeChoices,
-    InterfaceTypeChoices,
     ObjectTypeChoices,
     ServiceTypeChoices,
 )
@@ -51,9 +48,8 @@ class FirewallObjectBulkAddPatternForm(forms.Form):
                 '<code>192.0.2.[10,20]</code> two hosts.<br>'
                 'Services (one port or port range each): <code>6[1-3]00</code> creates 6100, 6200 '
                 'and 6300, <code>80, 443, 8000-8100</code> three services.<br>'
-                'Interfaces (one interface name each): <code>eth[0-3]</code> creates eth0 to eth3, '
-                '<code>ens[3,5], wg0</code> three interfaces. Interfaces of a device or virtual machine must '
-                'exist on it in NetBox.'
+                'Interfaces (one interface name each): <code>wg[0-3]</code> creates wg0 to wg3, '
+                '<code>tun[0,2], wg0</code> three interfaces.'
             )
         ),
     )
@@ -74,12 +70,12 @@ class FirewallObjectBulkAddForm(PrimaryModelForm):
     name = forms.CharField(
         label=_('Name'),
         max_length=100,
+        required=False,
         help_text=mark_safe(
             _(
-                'Use <code>{value}</code> for the value of each object, for example '
+                'Optional. Use <code>{value}</code> for the value of each object, for example '
                 '<code>net-{value}</code> or <code>{protocol}-{value}</code> (protocol: tcp, udp or '
-                'tcp-udp). For interfaces the value is the interface name, for example '
-                '<code>server1-{value}</code>.'
+                'tcp-udp). Empty: the objects have no name and are shown by their value.'
             )
         ),
     )
@@ -106,27 +102,6 @@ class FirewallObjectBulkAddForm(PrimaryModelForm):
         initial=ServiceTypeChoices.TYPE_TCP,
         required=False,
     )
-    interface_type = forms.ChoiceField(
-        label=_('Interface type'),
-        choices=InterfaceTypeChoices,
-        initial=InterfaceTypeChoices.TYPE_NAME,
-        required=False,
-        widget=HTMXSelect(),
-    )
-    device = DynamicModelChoiceField(
-        label=_('Device'),
-        queryset=Device.objects.all(),
-        required=False,
-        selector=True,
-        help_text=_('The interfaces of the pattern are looked up by name on this device'),
-    )
-    virtual_machine = DynamicModelChoiceField(
-        label=_('Virtual machine'),
-        queryset=VirtualMachine.objects.all(),
-        required=False,
-        selector=True,
-        help_text=_('The interfaces of the pattern are looked up by name on this virtual machine'),
-    )
 
     class Meta:
         model = FirewallObject
@@ -138,9 +113,6 @@ class FirewallObjectBulkAddForm(PrimaryModelForm):
             'address_type',
             'wildcard_mask',
             'service_type',
-            'interface_type',
-            'device',
-            'virtual_machine',
             'owner',
             'tags',
         )
@@ -156,18 +128,13 @@ class FirewallObjectBulkAddForm(PrimaryModelForm):
                 fields.append('wildcard_mask')
             fieldsets.append(FieldSet(*fields, name=_('Address')))
         elif object_type == ObjectTypeChoices.TYPE_INTERFACE:
-            interface_type = get_field_value(self, 'interface_type') or InterfaceTypeChoices.TYPE_NAME
-            fields = ['interface_type']
-            if interface_type == InterfaceTypeChoices.TYPE_DEVICE:
-                fields.append('device')
-            elif interface_type == InterfaceTypeChoices.TYPE_VIRTUAL_MACHINE:
-                fields.append('virtual_machine')
-            fieldsets.append(FieldSet(*fields, name=_('Interface')))
+            # The pattern gives the interface names; nothing else to choose
+            fields = []
         else:
             fields = ['service_type']
             fieldsets.append(FieldSet(*fields, name=_('Service')))
         # Remove the fields of the other types
-        for field in ('address_type', 'wildcard_mask', 'service_type', 'interface_type', 'device', 'virtual_machine'):
+        for field in ('address_type', 'wildcard_mask', 'service_type'):
             if field not in fields:
                 del self.fields[field]
         self.fieldsets = tuple(fieldsets)

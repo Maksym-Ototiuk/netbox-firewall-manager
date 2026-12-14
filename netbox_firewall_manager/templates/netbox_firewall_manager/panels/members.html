@@ -9,6 +9,7 @@
           <th scope="col">{% trans "Type" %}</th>
           <th scope="col">{% trans "Name" %}</th>
           <th scope="col">{% trans "IP / subnet / value" %}</th>
+          <th scope="col">{% trans "Description" %}</th>
           <th scope="col">{% trans "Excluded" %}</th>
         </tr>
       </thead>
@@ -43,12 +44,13 @@
                   </span>
                 {% endif %}
               </td>
+              <td{% if warning %} class="bg-red-lt"{% endif %}>{{ member.obj.description|placeholder }}</td>
               <td{% if warning %} class="bg-red-lt"{% endif %}>{% checkmark member.excluded show_false=False %}</td>
             </tr>
           {% endwith %}
         {% empty %}
           <tr>
-            <td colspan="4" class="text-muted">{% trans "This group has no members." %}</td>
+            <td colspan="5" class="text-muted">{% trans "This group has no members." %}</td>
           </tr>
         {% endfor %}
       </tbody>

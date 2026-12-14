@@ -9,7 +9,11 @@ from netbox.models import BaseModel
 from netbox.models.features import ChangeLoggingMixin, CustomValidationMixin
 
 from .. import crypto
-from ..choices import AccessMethodTypeChoices, ObjectTypeChoices
+from ..choices import (
+    AccessMethodTypeChoices,
+    ObjectTypeChoices,
+    PrivilegeEscalationChoices,
+)
 from ..sshkeys import SUPPORTED_KEY_TYPES, normalize_private_key, parse_private_key
 
 __all__ = (
@@ -67,6 +71,17 @@ class AccessMethod(PrivateChangeLoggedModel):
         blank=True,
         help_text=_('The user name to log in with, for example the SSH user'),
     )
+    privilege_escalation = models.CharField(
+        verbose_name=_('privilege escalation'),
+        max_length=30,
+        choices=PrivilegeEscalationChoices,
+        default=PrivilegeEscalationChoices.TYPE_SUDO,
+        blank=True,
+        help_text=_(
+            'How the deployment becomes root on the targets. A sudo password is asked for at deployment and '
+            'never stored.'
+        ),
+    )
     is_default = models.BooleanField(
         verbose_name=_('default'),
         default=False,
@@ -117,7 +132,16 @@ class AccessMethod(PrivateChangeLoggedModel):
 
     # Fields left out of the change log: the secret, and what only the owner
     # may see
-    PRIVATE_FIELDS = ('secret', 'username', 'key_type', 'key_bits', 'public_key', 'fingerprint', 'has_passphrase')
+    PRIVATE_FIELDS = (
+        'secret',
+        'username',
+        'privilege_escalation',
+        'key_type',
+        'key_bits',
+        'public_key',
+        'fingerprint',
+        'has_passphrase',
+    )
 
     class Meta:
         ordering = ('user', 'name')
@@ -219,9 +243,10 @@ class AccessMethod(PrivateChangeLoggedModel):
             if duplicates.exists():
                 raise ValidationError({'name': _('You already have an access method with this name.')})
 
-        if self.is_ssh_key and not self.username:
-            raise ValidationError({'username': _('Enter the SSH user.')})
-        if not self.is_ssh_key:
+        if self.is_ssh_key:
+            self._clean_ssh_key()
+        else:
+            self.privilege_escalation = ''
             self.key_type = self.public_key = self.fingerprint = ''
             self.key_bits = None
             self.has_passphrase = False
@@ -233,6 +258,16 @@ class AccessMethod(PrivateChangeLoggedModel):
 
         if not self.secret:
             raise ValidationError(_('The access method has no secret.'))
+
+    def _clean_ssh_key(self):
+        if not self.username:
+            raise ValidationError({'username': _('Enter the SSH user.')})
+        if not self.privilege_escalation:
+            self.privilege_escalation = PrivilegeEscalationChoices.TYPE_SUDO
+        if self.privilege_escalation == PrivilegeEscalationChoices.TYPE_ROOT and self.username != 'root':
+            raise ValidationError({
+                'privilege_escalation': _('Without sudo, the SSH user must be root.'),
+            })
 
     def save(self, *args, **kwargs):
         with transaction.atomic():
