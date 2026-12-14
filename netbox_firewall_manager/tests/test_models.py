@@ -255,6 +255,28 @@ class GroupTestCase(TestCase):
         device.delete()
         self.assertFalse(group.members.exists())
 
+    def test_interface_members_protected(self):
+        """
+        An interface that is a member of a group (of any type) cannot be deleted, nor its device or virtual machine.
+        """
+        device = create_test_device('Device 1')
+        interface = Interface.objects.create(device=device, name='eth0', type='1000base-t')
+        machine = create_test_virtualmachine('VM 1')
+        vm_interface = VMInterface.objects.create(virtual_machine=machine, name='eth0')
+        members = [
+            add_member(make_group('Uplinks', type='interface'), interface=interface),
+            add_member(make_group('Addresses'), vm_interface=vm_interface),
+        ]
+        for netbox_object in (interface, device, vm_interface, machine):
+            with self.subTest(str(netbox_object)), self.assertRaises(ProtectedError):
+                netbox_object.delete()
+
+        # Removed from the groups, they can be deleted
+        for member in members:
+            member.delete()
+        device.delete()
+        machine.delete()
+
 
 class InterfaceObjectTestCase(TestCase):
 

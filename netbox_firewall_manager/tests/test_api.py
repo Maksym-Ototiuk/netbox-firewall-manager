@@ -1,8 +1,14 @@
 import netaddr
+from django.urls import reverse
 from rest_framework import status
 
 from dcim.models import Interface
-from utilities.testing import APIViewTestCases, create_test_device
+from utilities.testing import (
+    APIViewTestCases,
+    create_test_device,
+    create_test_virtualmachine,
+)
+from virtualization.models import VirtualMachine, VMInterface
 
 from .custom import APITestCase
 from .helpers import add_member, make_address, make_group, make_service
@@ -175,6 +181,17 @@ class FirewallGroupMemberAPITestCase(APITestCase, APIViewTestCases.APIViewTestCa
             self._get_list_url(), {'group': group.pk, 'device': device.pk}, format='json', **self.header
         )
         self.assertHttpStatus(response, status.HTTP_400_BAD_REQUEST)
+
+    def test_netbox_interface_deletion_refused(self):
+        self.add_permissions('virtualization.delete_virtualmachine')
+        machine = create_test_virtualmachine('VM 1')
+        add_member(make_group('Uplinks', type='interface'),
+                   vm_interface=VMInterface.objects.create(virtual_machine=machine, name='eth0'))
+        response = self.client.delete(
+            reverse('virtualization-api:virtualmachine-detail', kwargs={'pk': machine.pk}), **self.header
+        )
+        self.assertHttpStatus(response, status.HTTP_409_CONFLICT)
+        self.assertTrue(VirtualMachine.objects.filter(pk=machine.pk).exists())
 
     def test_cycle_rejected(self):
         self.add_permissions('netbox_firewall_manager.add_firewallgroupmember')

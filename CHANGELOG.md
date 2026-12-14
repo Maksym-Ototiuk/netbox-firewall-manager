@@ -55,6 +55,9 @@ README, *Upgrading*). The data of the plugin is lost.
   `{value}` in the name.
 - CSV import: the host object of a target (`address_object`) is given by
   its ID instead of its name.
+- NetBox interfaces and VM interfaces that are members of groups can no
+  longer be deleted (nor their devices and virtual machines); before, they
+  left their groups.
 
 ### Removed
 

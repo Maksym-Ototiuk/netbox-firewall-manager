@@ -277,6 +277,21 @@ class FirewallGroupViewTestCase(ModelViewTestCase, ViewTestCases.PrimaryObjectVi
         members = {(m.member_object_id, m.interface_id, m.vm_interface_id) for m in group.members.all()}
         self.assertEqual(members, {(tunnel.pk, None, None), (None, eth0.pk, None), (None, None, vm_eth0.pk)})
 
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=['*'])
+    def test_netbox_interface_deletion_refused(self):
+        self.add_permissions('dcim.delete_device', 'dcim.delete_interface')
+        device = create_test_device('Device 1')
+        eth0 = Interface.objects.create(device=device, name='eth0', type='1000base-t')
+        add_member(make_group('Uplinks', type='interface'), interface=eth0)
+        for url in (reverse('dcim:interface_delete', kwargs={'pk': eth0.pk}),
+                    reverse('dcim:device_delete', kwargs={'pk': device.pk})):
+            with self.subTest(url):
+                response = self.client.post(url, {'confirm': True}, follow=True)
+                # NetBox lists the group memberships that keep the interface
+                self.assertContains(response, 'dependent objects were found')
+                self.assertContains(response, 'Uplinks')
+        self.assertTrue(Interface.objects.filter(pk=eth0.pk).exists())
+
     # Related objects offered in the forms are limited to those the user may view
     @override_settings(EXEMPT_VIEW_PERMISSIONS=['*'])
     def test_member_both_included_and_excluded(self):

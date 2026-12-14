@@ -278,9 +278,11 @@ class FirewallGroupMember(ChangeLoggedModel):
         null=True,
         verbose_name=_('prefix'),
     )
+    # Interfaces are protected: NetBox does not delete an interface (or its
+    # device or virtual machine) while it is a member of a group
     interface = models.ForeignKey(
         to='dcim.Interface',
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name='+',
         blank=True,
         null=True,
@@ -304,7 +306,7 @@ class FirewallGroupMember(ChangeLoggedModel):
     )
     vm_interface = models.ForeignKey(
         to='virtualization.VMInterface',
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name='+',
         blank=True,
         null=True,

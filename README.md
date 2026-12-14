@@ -147,8 +147,14 @@ Go to *Firewall Manager (beta) → Groups* and click *Add*. A group has a type:
   itself here (in an address group, for its IP addresses); a policy will
   apply it only on the target of its device or virtual machine, so one group
   can hold, for example, the uplinks of several servers. Renaming or moving
-  an interface recalculates the group; deleting it removes it from the
-  group.
+  an interface recalculates the group.
+
+A NetBox interface or VM interface that is a member of a group (address or
+interface group) cannot be deleted, and neither can its device or virtual
+machine: NetBox refuses with the list of the group memberships that depend
+on it (in the REST API: 409 Conflict). Remove the interface from the groups
+first. Other NetBox members (IP addresses, prefixes, devices, virtual
+machines) leave their groups when they are deleted.
 
 Groups can be nested, but not in a loop: the form explains which groups
 already contain each other. The type of a group cannot be changed while the
@@ -257,7 +263,8 @@ is compliant.
 - Members of groups cannot be imported from CSV yet; import creates groups
   with their own fields only.
 - Objects and groups that are members of a group cannot be deleted; remove
-  them from the group first.
+  them from the group first. The same holds for NetBox interfaces and VM
+  interfaces, with their devices and virtual machines.
 - Interface names are Linux names only, without wildcards (`veth*`).
 - Groups are recalculated in the request that changes them. Very large group
   hierarchies can make such requests slower.

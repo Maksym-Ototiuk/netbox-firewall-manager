@@ -323,12 +323,6 @@ class InterfaceGroupTestCase(TestCase):
         hashes.append(FirewallGroup.objects.get(pk=group.pk).content_hash)
         self.assertEqual(len(set(hashes)), 3)
 
-        # A deleted interface leaves the group
-        with self.captureOnCommitCallbacks(execute=True):
-            eth0.delete()
-        self.assertFalse(group.members.exists())
-        self.assertNotEqual(FirewallGroup.objects.get(pk=group.pk).content_hash, hashes[-1])
-
     def test_compliance(self):
         with self.captureOnCommitCallbacks(execute=True):
             group = make_group('Uplinks', type='interface')
