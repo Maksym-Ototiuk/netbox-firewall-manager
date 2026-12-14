@@ -4,7 +4,7 @@ All notable changes to netbox-firewall-manager. The versions follow
 [semantic versioning](https://semver.org/). Until version 1.0 the database
 schema can change without a migration path (see the README, *Upgrading*).
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-14)
 
 The database schema changed: remove the tables of 0.1.0 with
 `manage.py migrate netbox_firewall_manager zero` before upgrading (see the
