@@ -336,6 +336,26 @@ class FirewallGroupViewTestCase(ModelViewTestCase, ViewTestCases.PrimaryObjectVi
         self.assertContains(response, 'Excluded in nested groups')
         self.assertContains(response, '1 excluded')
 
+    def test_duplicates(self):
+        group = make_group('Doubles')
+        with self.captureOnCommitCallbacks(execute=True):
+            add_member(group, member_object=make_address('A', netaddr.IPNetwork('192.0.2.1/32')))
+        self.add_permissions('netbox_firewall_manager.view_firewallgroup')
+
+        # The card always has a Duplicates row: "None" without duplicates...
+        response = self.client.get(group.get_absolute_url())
+        self.assertContains(response, '<span id="attr_no_duplicates">None</span>', html=True)
+        self.assertNotContains(response, 'included more than once')
+
+        # ...the highlighted notice with them, and the list marks the group
+        with self.captureOnCommitCallbacks(execute=True):
+            add_member(group, member_object=make_address('B', netaddr.IPNetwork('192.0.2.1/32')))
+        response = self.client.get(group.get_absolute_url())
+        self.assertNotContains(response, 'attr_no_duplicates')
+        self.assertContains(response, '1 value included more than once')
+        response = self.client.get(self._get_url('list'))
+        self.assertContains(response, 'mdi-content-duplicate')
+
     def test_detail_view_interface_group(self):
         group = make_group('Uplinks', type='interface')
         add_member(group, member_object=make_interface('eth0', 'eth0'))

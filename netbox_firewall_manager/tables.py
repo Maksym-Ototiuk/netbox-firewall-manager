@@ -1,5 +1,6 @@
 import django_tables2 as tables
 from django.utils.html import format_html
+from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 
 from netbox.tables import (
@@ -170,8 +171,12 @@ class FirewallGroupTable(PrimaryModelTable):
     compliant_nftables = columns.BooleanColumn(
         verbose_name=_('nftables'),
     )
+    # Duplicates are a warning: orange mark when there are some, a dash when
+    # there are none (not the red cross of a failed check)
     has_duplicates = columns.BooleanColumn(
         verbose_name=_('Duplicates'),
+        true_mark=mark_safe('<span class="text-orange"><i class="mdi mdi-content-duplicate"></i></span>'),
+        false_mark=None,
     )
     content_hash = tables.Column(
         verbose_name=_('Content hash'),

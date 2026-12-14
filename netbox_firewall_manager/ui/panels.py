@@ -1,5 +1,6 @@
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import ngettext
 
 from netbox.ui import attrs, panels
 from netbox.ui.actions import LinkAction
@@ -150,6 +151,16 @@ class FirewallObjectPanel(TypedAttributesPanel):
         return notices
 
 
+class NoDuplicatesAttr(attrs.TextAttr):
+    """
+    The Duplicates row of a group without duplicates. A group with duplicates
+    shows them in a highlighted notice row instead.
+    """
+
+    def get_value(self, obj):
+        return _('None')
+
+
 class FirewallGroupPanel(TypedAttributesPanel):
     name = attrs.TextAttr('name', label=_('Name'))
     description = attrs.TextAttr('description', label=_('Description'))
@@ -158,6 +169,7 @@ class FirewallGroupPanel(TypedAttributesPanel):
     ipv4 = attrs.BooleanAttr('ipv4', label=_('IPv4'))
     ipv6 = attrs.BooleanAttr('ipv6', label=_('IPv6'))
     content_hash = attrs.TextAttr('content_hash', label=_('Content hash'), style='font-monospace text-break')
+    no_duplicates = NoDuplicatesAttr('has_duplicates', label=_('Duplicates'))
 
     common_attrs = ('name', 'description', 'role', 'type')
     attrs_by_type = {
@@ -166,6 +178,11 @@ class FirewallGroupPanel(TypedAttributesPanel):
         GroupTypeChoices.TYPE_TARGET: ('content_hash',),
         GroupTypeChoices.TYPE_INTERFACE: ('content_hash',),
     }
+
+    def get_attr_names(self, obj, context):
+        # The Duplicates row is always there: "None" here, or the notice row
+        names = super().get_attr_names(obj, context)
+        return names if obj.has_duplicates else (*names, 'no_duplicates')
 
     def get_notices(self, obj, context):
         notices = []
@@ -181,7 +198,11 @@ class FirewallGroupPanel(TypedAttributesPanel):
                 'level': 'warning',
                 'icon': 'mdi-content-duplicate',
                 'label': _('Duplicates'),
-                'text': _('{count} values included more than once').format(count=len(duplicates)),
+                'text': ngettext(
+                    '{count} value included more than once',
+                    '{count} values included more than once',
+                    len(duplicates),
+                ).format(count=len(duplicates)),
                 'tooltip': _(
                     'Members of this group (including nested groups) resolve to the same value more '
                     'than once: {values}'

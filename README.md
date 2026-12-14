@@ -179,9 +179,11 @@ parent group on its page; they are counted instead: the summary row
 *Excluded in nested groups*, and for a nested group in the member table, for
 example *2 values, 27 excluded*. The rules of policies will apply them.
 
-An orange note lists values that the group contains more than once
-(duplicates). A note also tells when an object or group is not used in any
-group; both can be found with the list filters.
+The row *Duplicates* tells whether the group contains a value more than
+once: *None*, or an orange row that lists the values in its tooltip. In the
+group list, the column *Duplicates* marks such groups in orange. A note also
+tells when an object or group is not used in any group; both can be found
+with the list filters.
 
 ### The group *Internet*
 

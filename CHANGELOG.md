@@ -4,6 +4,15 @@ All notable changes to netbox-firewall-manager. The versions follow
 [semantic versioning](https://semver.org/). Until version 1.0 the database
 schema can change without a migration path (see the README, *Upgrading*).
 
+## Unreleased
+
+### Changed
+
+- Group pages always have the row *Duplicates*: *None*, or the orange row
+  with the duplicated values as before.
+- The column *Duplicates* of the group list marks groups with duplicates in
+  orange and shows a dash for the others, instead of a red cross.
+
 ## 0.2.0 (2026-12-14)
 
 The database schema changed: remove the tables of 0.1.0 with
