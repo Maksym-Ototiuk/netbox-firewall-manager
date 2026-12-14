@@ -4,7 +4,9 @@ from django.db.backends.postgresql.psycopg_any import NumericRange
 from django.db.models import ProtectedError
 from django.test import TestCase
 
+from dcim.models import Interface
 from utilities.testing import create_test_device, create_test_virtualmachine
+from virtualization.models import VMInterface
 
 from .helpers import (
     add_member,
@@ -177,11 +179,26 @@ class GroupTestCase(TestCase):
         with self.assertRaises(ValidationError):
             add_member(group, excluded=True, member_object=service)
 
-    def test_netbox_members_only_in_address_groups(self):
-        group = make_group('Services', type='service')
+    def test_netbox_members_by_group_type(self):
         device = create_test_device('Device 1')
+        interface = Interface.objects.create(device=device, name='eth0', type='1000base-t')
+        vm_interface = VMInterface.objects.create(virtual_machine=create_test_virtualmachine('VM 1'), name='eth0')
+        services = make_group('Services', type='service')
+        for member in ({'device': device}, {'interface': interface}):
+            with self.subTest(member), self.assertRaises(ValidationError):
+                add_member(services, **member)
+
+        # Interface groups take interfaces (the interfaces themselves), nothing else of NetBox
+        interfaces = make_group('Uplinks', type='interface')
+        add_member(interfaces, interface=interface)
+        add_member(interfaces, vm_interface=vm_interface)
+        with self.assertRaises(ValidationError) as cm:
+            add_member(interfaces, device=device)
+        self.assertIn('Interface groups accept NetBox interfaces and VM interfaces only.', cm.exception.messages)
         with self.assertRaises(ValidationError):
-            add_member(group, device=device)
+            add_member(interfaces, excluded=True, interface=Interface.objects.create(
+                device=device, name='eth1', type='1000base-t'
+            ))
 
     def test_cycle(self):
         a = make_group('A')

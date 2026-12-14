@@ -18,7 +18,7 @@ class VersionTestCase(SimpleTestCase):
 class NavigationTestCase(SimpleTestCase):
 
     def test_menu(self):
-        self.assertEqual(menu.label, 'Firewall Manager')
+        self.assertEqual(menu.label, 'Firewall Manager (beta)')
         links = [item.link for group in menu.groups for item in group.items]
         self.assertEqual(
             links,

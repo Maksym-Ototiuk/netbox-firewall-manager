@@ -42,7 +42,7 @@ def _item(model, text, buttons=None):
 # Top-level "Firewall Manager" menu. NetBox renders group labels in upper
 # case.
 menu = PluginMenu(
-    label=_('Firewall Manager'),
+    label=_('Firewall Manager (beta)'),
     icon_class='mdi mdi-wall-fire',
     groups=(
         (

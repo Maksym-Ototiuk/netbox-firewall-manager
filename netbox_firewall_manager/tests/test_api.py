@@ -1,7 +1,8 @@
 import netaddr
 from rest_framework import status
 
-from utilities.testing import APIViewTestCases
+from dcim.models import Interface
+from utilities.testing import APIViewTestCases, create_test_device
 
 from .custom import APITestCase
 from .helpers import add_member, make_address, make_group, make_service
@@ -160,6 +161,20 @@ class FirewallGroupMemberAPITestCase(APITestCase, APIViewTestCases.APIViewTestCa
             {'group': groups[1].pk, 'member_object': hosts[4].pk, 'excluded': True},
             {'group': groups[2].pk, 'member_group': groups[0].pk},
         ]
+
+    def test_netbox_interface_in_interface_group(self):
+        self.add_permissions('netbox_firewall_manager.add_firewallgroupmember', 'dcim.view_device')
+        group = make_group('Uplinks', type='interface')
+        device = create_test_device('Device 1')
+        eth0 = Interface.objects.create(device=device, name='eth0', type='1000base-t')
+        response = self.client.post(
+            self._get_list_url(), {'group': group.pk, 'interface': eth0.pk}, format='json', **self.header
+        )
+        self.assertHttpStatus(response, status.HTTP_201_CREATED)
+        response = self.client.post(
+            self._get_list_url(), {'group': group.pk, 'device': device.pk}, format='json', **self.header
+        )
+        self.assertHttpStatus(response, status.HTTP_400_BAD_REQUEST)
 
     def test_cycle_rejected(self):
         self.add_permissions('netbox_firewall_manager.add_firewallgroupmember')

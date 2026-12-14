@@ -2,12 +2,16 @@ import netaddr
 from django.test import override_settings
 from django.urls import reverse
 
+from dcim.models import Interface
 from netbox.choices import CSVDelimiterChoices, ImportFormatChoices
 from utilities.testing import (
     ViewTestCases,
     create_tags,
+    create_test_device,
+    create_test_virtualmachine,
     post_data,
 )
+from virtualization.models import VMInterface
 
 from .custom import ModelViewTestCase
 from .helpers import add_member, make_address, make_group, make_interface, make_service
@@ -252,6 +256,29 @@ class FirewallGroupViewTestCase(ModelViewTestCase, ViewTestCases.PrimaryObjectVi
 
     # Related objects offered in the forms are limited to those the user may view
     @override_settings(EXEMPT_VIEW_PERMISSIONS=['*'])
+    def test_interface_group_form(self):
+        self.add_permissions('netbox_firewall_manager.add_firewallgroup')
+        url = reverse('plugins:netbox_firewall_manager:firewallgroup_add')
+        response = self.client.get(f'{url}?type=interface')
+        self.assertHttpStatus(response, 200)
+        self.assertContains(response, 'A policy applies each one only on the target of its device.')
+        self.assertNotContains(response, 'IP addresses')
+
+        device = create_test_device('Device 1')
+        eth0 = Interface.objects.create(device=device, name='eth0', type='1000base-t')
+        vm_eth0 = VMInterface.objects.create(virtual_machine=create_test_virtualmachine('VM 1'), name='eth0')
+        tunnel = make_interface('Tunnel', 'wg0')
+        data = {
+            'name': 'Uplinks', 'type': 'interface', 'member_objects': [tunnel.pk], 'interfaces': [eth0.pk],
+            'vm_interfaces': [vm_eth0.pk],
+        }
+        self.assertHttpStatus(self.client.post(url, post_data(data)), 302)
+        group = FirewallGroup.objects.get(name='Uplinks')
+        members = {(m.member_object_id, m.interface_id, m.vm_interface_id) for m in group.members.all()}
+        self.assertEqual(members, {(tunnel.pk, None, None), (None, eth0.pk, None), (None, None, vm_eth0.pk)})
+
+    # Related objects offered in the forms are limited to those the user may view
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=['*'])
     def test_member_both_included_and_excluded(self):
         self.add_permissions('netbox_firewall_manager.add_firewallgroup')
         data = {**self.form_data, 'name': 'Group Y', 'excluded_member_objects': [self.host.pk]}
@@ -307,6 +334,11 @@ class FirewallGroupViewTestCase(ModelViewTestCase, ViewTestCases.PrimaryObjectVi
         # A member without a name is shown by its value, with its description
         self.assertContains(response, f'<a href="{unnamed.get_absolute_url()}">wg7</a>', html=True)
         self.assertContains(response, 'Tunnel to the branch office')
+
+        eth1 = Interface.objects.create(device=create_test_device('Device 1'), name='eth1', type='1000base-t')
+        add_member(group, interface=eth1)
+        response = self.client.get(group.get_absolute_url())
+        self.assertContains(response, 'eth1 (Device 1)')
 
     def test_detail_view_with_members(self):
         group = FirewallGroup.objects.get(name='Group 2')

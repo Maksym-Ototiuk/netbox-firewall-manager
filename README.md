@@ -37,8 +37,8 @@ resolves to.
 
 ## Features
 
-- Menu **Firewall Manager** with the sections *Objects & Groups*, *Access*
-  and *Settings*.
+- Menu **Firewall Manager (beta)** with the sections *Objects & Groups*,
+  *Access* and *Settings*.
 - Address objects: host, network, range and IPv4 wildcard (non-contiguous
   mask), IPv4 and IPv6.
 - Service objects: TCP, UDP or TCP/UDP with one list of ports, ICMP and
@@ -55,7 +55,8 @@ resolves to.
 - Address groups with address objects, NetBox IP addresses, prefixes,
   interfaces, VM interfaces, devices and virtual machines, nested address
   groups and excluded members (*except*).
-- Service groups, target groups and interface groups, nested.
+- Service groups, target groups and interface groups (interface objects and
+  NetBox interfaces), nested.
 - IPv4 / IPv6 switches per address group.
 - Automatic compliance with UFW and nftables, duplicate detection and a
   content hash, recalculated when a member changes, including changes of
@@ -70,8 +71,8 @@ resolves to.
 
 ### Objects
 
-Go to *Firewall Manager → Objects* and click *Add*. Choose the type first:
-the form shows the fields of that type.
+Go to *Firewall Manager (beta) → Objects* and click *Add*. Choose the type
+first: the form shows the fields of that type.
 
 | Type      | Kind     | Value                                                    |
 | --------- | -------- | -------------------------------------------------------- |
@@ -106,10 +107,10 @@ ID.
 
 **Interface objects** give the interface of rules (`in on wg0` in UFW,
 `iifname` / `oifname` in nftables) for interfaces that are not in NetBox.
-An interface of a NetBox device or virtual machine needs no object: rules
-will use it directly (planned). The name must be a Linux interface name: 1
-to 15 characters, without spaces, `/`, `:` or quotes; wildcards such as
-`eth*` are not supported.
+An interface of a NetBox device or virtual machine needs no object: put it
+into an interface group, or (planned) directly into a rule. The name must be
+a Linux interface name: 1 to 15 characters, without spaces, `/`, `:` or
+quotes; wildcards such as `eth*` are not supported.
 
 ### Bulk create
 
@@ -133,7 +134,7 @@ one value.
 
 ### Groups
 
-Go to *Firewall Manager → Groups* and click *Add*. A group has a type:
+Go to *Firewall Manager (beta) → Groups* and click *Add*. A group has a type:
 
 - **Address group**: address objects, address groups, and NetBox IP
   addresses, prefixes, interfaces (all their IP addresses), VM interfaces,
@@ -141,9 +142,13 @@ Go to *Firewall Manager → Groups* and click *Add*. A group has a type:
   Members can be **excluded** (*except*).
 - **Service group**: service objects and service groups.
 - **Target group**: targets and target groups.
-- **Interface group**: interface objects and interface groups. (A NetBox
-  interface in an address group stands for its IP addresses, not for the
-  interface.)
+- **Interface group**: interface objects, interface groups, and NetBox
+  interfaces and VM interfaces. A NetBox interface stands for the interface
+  itself here (in an address group, for its IP addresses); a policy will
+  apply it only on the target of its device or virtual machine, so one group
+  can hold, for example, the uplinks of several servers. Renaming or moving
+  an interface recalculates the group; deleting it removes it from the
+  group.
 
 Groups can be nested, but not in a loop: the form explains which groups
 already contain each other. The type of a group cannot be changed while the
@@ -195,7 +200,7 @@ this off.
 
 ### Access methods
 
-*Firewall Manager → Access Methods* lists your own access methods. Every
+*Firewall Manager (beta) → Access Methods* lists your own access methods. Every
 user who can log in manages their own; no permission is needed.
 
 - **SSH key**: the SSH user, how the deployment becomes root, and the whole

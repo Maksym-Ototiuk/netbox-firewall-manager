@@ -294,9 +294,25 @@ def _member_name(kind, obj):
     return str(obj)
 
 
-def _leaf_entries(kind, obj):
+def _netbox_interface_entry(kind, obj):
+    """
+    The entry of a NetBox interface in an interface group: the interface
+    itself. The key holds its device or virtual machine: the same name on two
+    devices is not a duplicate, and renaming or moving the interface changes
+    the hash.
+    """
+    if kind == 'interface':
+        scope, parent = f'device:{obj.device_id}', obj.device
+    else:
+        scope, parent = f'vm:{obj.virtual_machine_id}', obj.virtual_machine
+    return Entry(key=f'{scope}:{obj.name}', label=f'{obj.name} ({parent})', family=None, kind='interface')
+
+
+def _leaf_entries(kind, obj, group_type=GroupTypeChoices.TYPE_ADDRESS):
     """
     All entries of a member that is not a group, before the IPv4/IPv6 filter.
+    A NetBox interface stands for its IP addresses in an address group, and
+    for the interface itself in an interface group.
     """
     if kind == 'member_object':
         return object_entries(obj)
@@ -305,6 +321,8 @@ def _leaf_entries(kind, obj):
     if kind == 'prefix':
         return [_network_entry(obj.prefix)]
     if kind in ('interface', 'vm_interface'):
+        if group_type == GroupTypeChoices.TYPE_INTERFACE:
+            return [_netbox_interface_entry(kind, obj)]
         return _ip_entries(obj.ip_addresses.all())
     if kind in ('device', 'virtual_machine'):
         return _ip_entries([obj.primary_ip4, obj.primary_ip6])
@@ -441,7 +459,7 @@ def _resolve_nested_member(member, obj, families, memo, stack, result):
 
 
 def _resolve_leaf_member(member, kind, obj, families, result):
-    all_entries = _leaf_entries(kind, obj)
+    all_entries = _leaf_entries(kind, obj, result.group.type)
     entries = [e for e in all_entries if _passes(e, families)]
 
     result.has_wildcard |= any(e.kind == 'wildcard' for e in entries)

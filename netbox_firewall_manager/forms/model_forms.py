@@ -404,6 +404,14 @@ NETBOX_MEMBER_FORM_FIELDS = (
     'virtual_machines',
     'vm_interfaces',
 )
+# NetBox members of interface groups: the interfaces themselves (in address
+# groups, their IP addresses)
+INTERFACE_GROUP_NETBOX_FIELDS = {
+    'interfaces': _('The interfaces themselves. A policy applies each one only on the target of its device.'),
+    'vm_interfaces': _(
+        'The interfaces themselves. A policy applies each one only on the target of its virtual machine.'
+    ),
+}
 OBJECT_FIELD_LABELS = {
     GroupTypeChoices.TYPE_ADDRESS: _('Address objects'),
     GroupTypeChoices.TYPE_SERVICE: _('Service objects'),
@@ -487,8 +495,8 @@ GroupMemberFieldsMixin = type(
 class FirewallGroupForm(GroupMemberFieldsMixin, PrimaryModelForm):
     """
     Form of a group, including its members. The member fields shown depend on
-    the type of the group: only address groups take NetBox objects and
-    excluded members.
+    the type of the group: address groups take NetBox objects and excluded
+    members, interface groups NetBox interfaces and VM interfaces.
     """
 
     type = forms.ChoiceField(
@@ -547,13 +555,17 @@ class FirewallGroupForm(GroupMemberFieldsMixin, PrimaryModelForm):
                 FieldSet(*(f'excluded_{f}' for f in MEMBER_FORM_FIELDS), name=_('Excluded members (except)')),
             ))
         else:
+            netbox_fields = INTERFACE_GROUP_NETBOX_FIELDS if group_type == GroupTypeChoices.TYPE_INTERFACE else ()
             del self.fields['ipv4']
             del self.fields['ipv6']
             for field in NETBOX_MEMBER_FORM_FIELDS:
-                del self.fields[field]
+                if field not in netbox_fields:
+                    del self.fields[field]
             for field in MEMBER_FORM_FIELDS:
                 del self.fields[f'excluded_{field}']
-            fieldsets.append(FieldSet('member_objects', 'member_groups', name=_('Members')))
+            for field, help_text in netbox_fields.items():
+                self.fields[field].help_text = help_text
+            fieldsets.append(FieldSet('member_objects', 'member_groups', *netbox_fields, name=_('Members')))
         self.fieldsets = tuple(fieldsets)
 
     def _set_member_initial(self):

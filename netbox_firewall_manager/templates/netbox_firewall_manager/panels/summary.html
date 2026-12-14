@@ -2,12 +2,19 @@
 {% load i18n %}
 
 {% block panel_content %}
-  {% blocktrans asvar summary_help trimmed %}
-    Direct members / {{ value_label }} they resolve to. The second number counts the values the
-    members pass on to this group: nested groups are expanded, a device gives its primary IPv4 and
-    IPv6 addresses, an interface all its IP addresses, and the IPv4/IPv6 filter of this group and
-    of the groups between is applied.
-  {% endblocktrans %}
+  {% if object.type == 'address' %}
+    {% blocktrans asvar summary_help trimmed %}
+      Direct members / {{ value_label }} they resolve to. The second number counts the values the
+      members pass on to this group: nested groups are expanded, a device gives its primary IPv4 and
+      IPv6 addresses, an interface all its IP addresses, and the IPv4/IPv6 filter of this group and
+      of the groups between is applied.
+    {% endblocktrans %}
+  {% else %}
+    {% blocktrans asvar summary_help trimmed %}
+      Direct members / {{ value_label }} they resolve to. The second number counts the values the
+      members pass on to this group: nested groups are expanded.
+    {% endblocktrans %}
+  {% endif %}
   <table class="table table-hover attr-table">
     <thead>
       <tr>

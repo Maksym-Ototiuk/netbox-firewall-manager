@@ -28,6 +28,12 @@ NETBOX_MEMBER_FIELDS = (
     'vm_interface',
 )
 MEMBER_FIELDS = ('member_object', 'member_group', *NETBOX_MEMBER_FIELDS)
+# NetBox objects each group type accepts. In an address group an interface
+# stands for its IP addresses, in an interface group for the interface itself.
+NETBOX_MEMBERS_BY_GROUP_TYPE = {
+    GroupTypeChoices.TYPE_ADDRESS: NETBOX_MEMBER_FIELDS,
+    GroupTypeChoices.TYPE_INTERFACE: ('interface', 'vm_interface'),
+}
 
 
 def _exactly_one_member():
@@ -43,11 +49,12 @@ def _exactly_one_member():
 
 class FirewallGroup(PrimaryModel):
     """
-    A group of addresses, services or targets. Groups can be nested (a group
-    is a member of another group of the same type). An address group can
-    also hold NetBox IP addresses, prefixes, interfaces, devices, virtual
-    machines and VM interfaces, and members that are excluded ("all
-    addresses except ...").
+    A group of addresses, services, targets or interfaces. Groups can be
+    nested (a group is a member of another group of the same type). An
+    address group can also hold NetBox IP addresses, prefixes, interfaces,
+    devices, virtual machines and VM interfaces, and members that are
+    excluded ("all addresses except ..."). An interface group can also hold
+    NetBox interfaces and VM interfaces.
 
     The fields compliant_*, has_duplicates and content_hash are calculated
     by the plugin (netbox_firewall_manager.resolve) whenever the content of
@@ -221,7 +228,8 @@ def find_group_path(from_id, to_id):
 class FirewallGroupMember(ChangeLoggedModel):
     """
     A member of a group: an object or a group of the plugin, or a NetBox
-    object (address groups only). Exactly one of the member fields is set.
+    object (address and interface groups, see NETBOX_MEMBERS_BY_GROUP_TYPE).
+    Exactly one of the member fields is set.
 
     Members of address groups can be excluded: the group then stands for all
     addresses of the included members except those of the excluded ones.
@@ -378,10 +386,12 @@ class FirewallGroupMember(ChangeLoggedModel):
         if self.excluded and group.type != GroupTypeChoices.TYPE_ADDRESS:
             raise ValidationError({'excluded': _('Only members of address groups can be excluded.')})
 
-        if field in NETBOX_MEMBER_FIELDS and group.type != GroupTypeChoices.TYPE_ADDRESS:
-            raise ValidationError(
-                _('NetBox objects can be members of address groups only.')
-            )
+        if field in NETBOX_MEMBER_FIELDS and field not in NETBOX_MEMBERS_BY_GROUP_TYPE.get(group.type, ()):
+            if group.type == GroupTypeChoices.TYPE_INTERFACE:
+                message = _('Interface groups accept NetBox interfaces and VM interfaces only.')
+            else:
+                message = _('NetBox objects can be members of address and interface groups only.')
+            raise ValidationError(message)
 
         if field == 'member_object':
             validate_object_member(group, self.member_object)

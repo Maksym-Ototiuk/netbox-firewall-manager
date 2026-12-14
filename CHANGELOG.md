@@ -30,7 +30,10 @@ README, *Upgrading*). The data of the plugin is lost.
 - *Bulk Create* buttons in the menu and on the object list.
 - Interface objects: names of network interfaces that are not in NetBox,
   for the interface of rules.
-- Interface groups, compatible with UFW and nftables.
+- Interface groups, compatible with UFW and nftables, with interface
+  objects and NetBox interfaces and VM interfaces (the interfaces
+  themselves; a policy will apply each only on the target of its device or
+  virtual machine).
 - Bulk create of interface objects with the patterns of NetBox
   (`wg[0-3]`).
 - Group pages count the excluded members of nested groups: the summary row
@@ -45,7 +48,8 @@ README, *Upgrading*). The data of the plugin is lost.
   lists (`tcp_ports`, `udp_ports`).
 - Bulk create of services: the service type (TCP, UDP or TCP/UDP) replaces
   the protocol.
-- Menu: the section *Organization* is now *Settings*; new section *Access*.
+- Menu: *Firewall Manager (beta)*; the section *Organization* is now
+  *Settings*; new section *Access*.
 - Object names are optional and need not be unique. An object without a
   name is shown by its value (`TCP 80,...`). Bulk create no longer requires
   `{value}` in the name.

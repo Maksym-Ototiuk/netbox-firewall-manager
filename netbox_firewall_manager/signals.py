@@ -2,7 +2,7 @@
 Keep the calculated fields of groups up to date when their content changes:
 members are added or removed, objects of the plugin are edited, or NetBox
 objects that groups use change (IP addresses of interfaces, primary IPs of
-devices and virtual machines, prefixes).
+devices and virtual machines, prefixes, interfaces in interface groups).
 """
 
 from django.contrib.contenttypes.models import ContentType
@@ -14,6 +14,7 @@ from dcim.models import Device, Interface
 from ipam.models import IPAddress, Prefix
 from virtualization.models import VirtualMachine, VMInterface
 
+from .choices import GroupTypeChoices
 from .models import FirewallGroup, FirewallGroupMember, FirewallObject
 from .recalc import groups_with_member, schedule_groups, schedule_objects
 
@@ -139,3 +140,18 @@ def virtual_machine_saved(sender, instance, **kwargs):
     if _is_raw(kwargs):
         return
     schedule_groups(groups_with_member(virtual_machine_id=instance.pk))
+
+
+@receiver(post_save, sender=Interface)
+@receiver(post_save, sender=VMInterface)
+def interface_saved(sender, instance, created=False, **kwargs):
+    """
+    An interface that is a member of interface groups was saved, maybe
+    renamed or moved to another device or virtual machine: recalculate those
+    groups. (In address groups an interface stands for its IP addresses,
+    which the IP address signals follow.) A new interface is in no group.
+    """
+    if _is_raw(kwargs) or created:
+        return
+    field = 'interface_id' if sender is Interface else 'vm_interface_id'
+    schedule_groups(groups_with_member(**{field: instance.pk, 'group__type': GroupTypeChoices.TYPE_INTERFACE}))

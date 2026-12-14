@@ -4,7 +4,8 @@ from django.test import TestCase
 
 from dcim.models import Interface
 from ipam.models import IPAddress, Prefix
-from utilities.testing import create_test_device
+from utilities.testing import create_test_device, create_test_virtualmachine
+from virtualization.models import VMInterface
 
 from .helpers import (
     add_member,
@@ -277,6 +278,56 @@ class InterfaceGroupTestCase(TestCase):
             obj.full_clean()
             obj.save()
         self.assertNotEqual(FirewallGroup.objects.get(pk=group.pk).content_hash, before)
+
+    def test_netbox_interfaces(self):
+        devices = [create_test_device('Device 1'), create_test_device('Device 2')]
+        eth0 = [Interface.objects.create(device=d, name='eth0', type='1000base-t') for d in devices]
+        IPAddress.objects.create(address=netaddr.IPNetwork('192.0.2.1/24'), assigned_object=eth0[0])
+        vm_eth0 = VMInterface.objects.create(virtual_machine=create_test_virtualmachine('VM 1'), name='eth0')
+        group = make_group('Uplinks', type='interface')
+        add_member(group, interface=eth0[0])
+        add_member(group, interface=eth0[1])
+        add_member(group, vm_interface=vm_eth0)
+        add_member(group, member_object=make_interface('eth0', 'eth0'))
+
+        result = resolve_group(group)
+        # The interfaces themselves, not their IP addresses; the same name elsewhere is another interface
+        self.assertEqual(
+            labels(result.include_entries), ['eth0', 'eth0 (Device 1)', 'eth0 (Device 2)', 'eth0 (VM 1)']
+        )
+        self.assertEqual(result.duplicates, {})
+        rows = {row['label']: (row['direct'], row['resolved']) for row in result.summary}
+        self.assertEqual(rows['Interfaces'], (2, 2))
+        self.assertEqual(rows['VM interfaces'], (1, 1))
+
+        # In an address group the same interface stands for its IP addresses
+        addresses = make_group('Addresses')
+        add_member(addresses, interface=eth0[0])
+        self.assertEqual(labels(resolve_group(addresses).include_entries), ['192.0.2.1'])
+
+    def test_netbox_interface_renamed_or_moved(self):
+        device = create_test_device('Device 1')
+        eth0 = Interface.objects.create(device=device, name='eth0', type='1000base-t')
+        with self.captureOnCommitCallbacks(execute=True):
+            group = make_group('Uplinks', type='interface')
+            add_member(group, interface=eth0)
+        hashes = [FirewallGroup.objects.get(pk=group.pk).content_hash]
+
+        with self.captureOnCommitCallbacks(execute=True):
+            eth0.name = 'ens3'
+            eth0.save()
+        hashes.append(FirewallGroup.objects.get(pk=group.pk).content_hash)
+        with self.captureOnCommitCallbacks(execute=True):
+            eth0.device = create_test_device('Device 2')
+            eth0.save()
+        hashes.append(FirewallGroup.objects.get(pk=group.pk).content_hash)
+        self.assertEqual(len(set(hashes)), 3)
+
+        # A deleted interface leaves the group
+        with self.captureOnCommitCallbacks(execute=True):
+            eth0.delete()
+        self.assertFalse(group.members.exists())
+        self.assertNotEqual(FirewallGroup.objects.get(pk=group.pk).content_hash, hashes[-1])
 
     def test_compliance(self):
         with self.captureOnCommitCallbacks(execute=True):
