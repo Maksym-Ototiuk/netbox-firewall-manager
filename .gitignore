@@ -1,6 +1,3 @@
-# Local notes for Claude Code (Russian), not part of the repository
-CLAUDE.md
-
 build/
 dist/
 *.egg-info/
