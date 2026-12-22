@@ -265,6 +265,14 @@ class GroupMembersPanel(panels.ObjectPanel):
         ctx['title'] = self.title
         resolution = context.get('resolution')
         ctx['members'] = resolution.members if resolution else []
+        # All columns can be sorted; the quick search looks in name, value and description
+        ctx['member_headers'] = (
+            _('Type'),
+            _('Name'),
+            _('IP / subnet / value'),
+            _('Description'),
+            _('Excluded'),
+        )
         return ctx
 
 

@@ -19,9 +19,11 @@ results (MemberResult.nested), from which rules are rendered exactly.
 
 import hashlib
 import json
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 
+import netaddr
 from django.utils.translation import gettext_lazy as _
 
 from .choices import (
@@ -97,6 +99,12 @@ class Entry:
 
 @dataclass
 class MemberResult:
+    """
+    A direct member of a group with the entries it passes on. The member
+    table of the group page shows one row per member; nested groups are not
+    expanded there.
+    """
+
     member: object
     kind: str
     obj: object
@@ -128,6 +136,49 @@ class MemberResult:
                 return _('This group is empty.')
             return _('This member has no addresses.')
         return None
+
+    @property
+    def value_sort_key(self):
+        """
+        Sort key of the value column of the member table, compared as natural
+        text (numbers by value): addresses first (IPv4 before IPv6, then by
+        address and prefix length), then other values, then nested groups by
+        their number of values, then members without values.
+        """
+        if self.kind == 'member_group' and not self.warning:
+            return f'2 {len(self.entries)}'
+        if self.warning or not self.entries:
+            return '3'
+        entry = self.entries[0]
+        if entry.family:
+            return address_sort_key(entry.label)
+        return f'1 {entry.label}'
+
+    @property
+    def search_text(self):
+        """
+        Text the quick search of the member table looks in: the name, the
+        values shown (not those of nested groups) and the description.
+        """
+        parts = [str(self.name)]
+        if self.kind != 'member_group' and not self.warning:
+            parts.extend(entry.label for entry in self.entries)
+        parts.append(getattr(self.obj, 'description', '') or '')
+        return ' '.join(part for part in parts if part)
+
+
+def address_sort_key(label):
+    """
+    Sort key of an address (`10.0.0.1`, `10.0.0.0/24`, a range `a-b` or a
+    wildcard `a mask`), compared as natural text: IPv4 before IPv6, then the
+    (first) address as a number, then the prefix length.
+    """
+    text = re.split(r'[-\s]', label.strip(), maxsplit=1)[0]
+    try:
+        network = netaddr.IPNetwork(text)
+    except (netaddr.AddrFormatError, ValueError, TypeError):
+        return f'1 {label}'
+    return f'0 {network.version} {int(network.ip):039d} {network.prefixlen:03d}'
 
 
 @dataclass

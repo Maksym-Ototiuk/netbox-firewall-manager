@@ -428,3 +428,19 @@ class FirewallGroupViewTestCase(ModelViewTestCase, ViewTestCases.PrimaryObjectVi
         # The summary has a row per member kind, without a total
         self.assertContains(response, 'Summary')
         self.assertNotContains(response, '>Total<')
+
+        # The member table can be sorted and searched in the browser
+        self.assertContains(response, 'netbox_firewall_manager/members.js')
+        self.assertContains(response, 'data-fwm-members-search')
+        self.assertContains(response, 'data-fwm-members-sort', count=5)
+        self.assertContains(response, 'No matching members.')
+        self.assertContains(response, 'data-search="Host 1 10.0.0.1"')
+
+    def test_detail_view_without_members(self):
+        group = make_group('Empty')
+        self.add_permissions('netbox_firewall_manager.view_firewallgroup')
+        response = self.client.get(group.get_absolute_url())
+        self.assertContains(response, 'This group has no members.')
+        # Nothing to sort or search
+        self.assertNotContains(response, 'members.js')
+        self.assertNotContains(response, 'data-fwm-members-search')

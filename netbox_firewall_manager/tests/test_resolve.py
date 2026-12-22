@@ -16,7 +16,7 @@ from .helpers import (
     make_service,
 )
 from netbox_firewall_manager.models import FirewallGroup
-from netbox_firewall_manager.resolve import resolve_group
+from netbox_firewall_manager.resolve import address_sort_key, resolve_group
 from netbox_firewall_manager.utils import parse_port_ranges
 
 
@@ -378,3 +378,44 @@ class NestedExceptTestCase(TestCase):
         result = resolve_group(parent)
         self.assertEqual(result.nested_except_members, 0)
         self.assertNotIn('Excluded in nested groups', [row['label'] for row in result.summary])
+
+
+class MemberTableKeysTestCase(TestCase):
+    """
+    Sort keys and searched text of the member table on the group page.
+    """
+
+    def test_address_sort_key(self):
+        values = [
+            '2001:db8::1', '10.0.0.10', '10.0.0.9', '10.0.0.0/24', '10.0.0.0/16', '10.0.0.1-10.0.0.5', '9.0.0.1',
+            '10.0.0.0 0.0.255.0',
+        ]
+        # The keys are padded: they sort as plain text as well as naturally
+        self.assertEqual(
+            sorted(values, key=address_sort_key),
+            [
+                '9.0.0.1', '10.0.0.0/16', '10.0.0.0/24', '10.0.0.0 0.0.255.0', '10.0.0.1-10.0.0.5', '10.0.0.9',
+                '10.0.0.10', '2001:db8::1',
+            ],
+        )
+        self.assertEqual(address_sort_key('not an address'), '1 not an address')
+
+    def test_member_keys(self):
+        child = make_group('Child')
+        add_member(child, member_object=make_address('A', net('192.0.2.1/32')))
+        add_member(child, member_object=make_address('B', net('192.0.2.2/32')))
+        parent = make_group('Parent')
+        add_member(parent, member_object=make_address('Web', net('10.0.0.9/32'), description='Front end'))
+        add_member(parent, member_group=child)
+        add_member(parent, device=create_test_device('Device 1'))
+
+        members = {str(m.name): m for m in resolve_group(parent).members}
+        web, nested, device = members['Web'], members['Child'], members['Device 1']
+        self.assertEqual(web.value_sort_key, address_sort_key('10.0.0.9'))
+        self.assertEqual(web.search_text, 'Web 10.0.0.9 Front end')
+        # A nested group is one row: sorted by its number of values, searched by its name only
+        self.assertEqual(nested.value_sort_key, '2 2')
+        self.assertEqual(nested.search_text, 'Child')
+        # A device without primary IP has no value: last
+        self.assertEqual(device.value_sort_key, '3')
+        self.assertEqual(device.search_text, 'Device 1')

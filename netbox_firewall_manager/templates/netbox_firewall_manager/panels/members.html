@@ -1,59 +1,95 @@
 {% extends "ui/panels/_base.html" %}
 {% load i18n %}
+{% load static %}
 
 {% block panel_content %}
-  <div class="table-responsive">
-    <table class="table table-hover">
-      <thead>
-        <tr>
-          <th scope="col">{% trans "Type" %}</th>
-          <th scope="col">{% trans "Name" %}</th>
-          <th scope="col">{% trans "IP / subnet / value" %}</th>
-          <th scope="col">{% trans "Description" %}</th>
-          <th scope="col">{% trans "Excluded" %}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for member in members %}
-          {% with warning=member.warning %}
-            <tr{% if warning %} class="fwm-member-warning"{% endif %}>
-              <td{% if warning %} class="bg-red-lt"{% endif %}>
-                {% if warning %}
-                  <span data-bs-toggle="tooltip" title="{{ warning }}">
-                    <i class="mdi mdi-alert text-danger" aria-hidden="true"></i>
-                  </span>
-                {% endif %}
-                {{ member.type_label }}
-              </td>
-              <td{% if warning %} class="bg-red-lt"{% endif %}>
-                <a href="{{ member.obj.get_absolute_url }}">{{ member.name }}</a>
-              </td>
-              <td{% if warning %} class="bg-red-lt"{% endif %}>
-                {% if member.kind == 'member_group' %}
-                  {% blocktrans count counter=member.entries|length trimmed %}
-                    {{ counter }} value
-                  {% plural %}
-                    {{ counter }} values
-                  {% endblocktrans %}{% with excluded=member.nested.except_entry_count %}{% if excluded %},
-                    <span class="text-muted" data-bs-toggle="tooltip" title="{% trans "Values excluded inside this group (and its nested groups). They are not subtracted from its values here; the rules of policies apply them." %}">{% blocktrans trimmed %}{{ excluded }} excluded{% endblocktrans %}</span>{% endif %}{% endwith %}
-                {% elif warning %}
-                  <span data-bs-toggle="tooltip" title="{{ warning }}">{{ warning }}</span>
-                {% else %}
-                  <span class="font-monospace">
-                    {% for entry in member.entries|slice:":10" %}{{ entry.label }}{% if not forloop.last %}, {% endif %}{% endfor %}{% if member.entries|length > 10 %}, … (+{{ member.entries|length|add:"-10" }}){% endif %}
-                  </span>
-                {% endif %}
-              </td>
-              <td{% if warning %} class="bg-red-lt"{% endif %}>{{ member.obj.description|placeholder }}</td>
-              <td{% if warning %} class="bg-red-lt"{% endif %}>{% checkmark member.excluded show_false=False %}</td>
-            </tr>
-          {% endwith %}
-        {% empty %}
+  {% comment %}
+    Sorting and the quick search run in the browser (members.js) on the rows
+    rendered here: one row per direct member. Sort keys are in data-sort,
+    the searched text in data-search.
+  {% endcomment %}
+  <div data-fwm-members>
+    {% if members %}
+      <div class="card-body pb-0 d-print-none">
+        <div class="d-flex align-items-center gap-2">
+          <label class="visually-hidden" for="fwm-members-search">{% trans "Quick search" %}</label>
+          <div class="input-group input-group-flat quicksearch" style="max-width: 20rem;">
+            <input type="search" id="fwm-members-search" class="form-control" placeholder="{% trans "Quick search" %}"
+                   autocomplete="off" data-fwm-members-search>
+            <span class="input-group-text py-1">
+              <a href="#" class="invisible text-secondary" aria-label="{% trans "Clear quick search" %}" data-fwm-members-clear><i class="mdi mdi-close-circle" aria-hidden="true"></i></a>
+            </span>
+          </div>
+          <span class="text-muted" role="status" aria-live="polite" data-fwm-members-count
+                data-template="{% blocktrans trimmed %}__shown__ of __total__ members{% endblocktrans %}"></span>
+        </div>
+      </div>
+    {% endif %}
+    <div class="table-responsive">
+      <table class="table table-hover">
+        <thead>
           <tr>
-            <td colspan="5" class="text-muted">{% trans "This group has no members." %}</td>
+            {% if members %}
+              {% for header in member_headers %}
+                <th scope="col" class="orderable" aria-sort="none"><a href="#" role="button" data-fwm-members-sort>{{ header }}</a></th>
+              {% endfor %}
+            {% else %}
+              {% for header in member_headers %}
+                <th scope="col">{{ header }}</th>
+              {% endfor %}
+            {% endif %}
           </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {% for member in members %}
+            {% with warning=member.warning %}
+              <tr data-search="{{ member.search_text }}"{% if warning %} class="fwm-member-warning"{% endif %}>
+                <td data-sort="{{ member.type_label }}"{% if warning %} class="bg-red-lt"{% endif %}>
+                  {% if warning %}
+                    <span data-bs-toggle="tooltip" title="{{ warning }}">
+                      <i class="mdi mdi-alert text-danger" aria-hidden="true"></i>
+                    </span>
+                  {% endif %}
+                  {{ member.type_label }}
+                </td>
+                <td data-sort="{{ member.name }}"{% if warning %} class="bg-red-lt"{% endif %}>
+                  <a href="{{ member.obj.get_absolute_url }}">{{ member.name }}</a>
+                </td>
+                <td data-sort="{{ member.value_sort_key }}"{% if warning %} class="bg-red-lt"{% endif %}>
+                  {% if member.kind == 'member_group' %}
+                    {% blocktrans count counter=member.entries|length trimmed %}
+                      {{ counter }} value
+                    {% plural %}
+                      {{ counter }} values
+                    {% endblocktrans %}{% with excluded=member.nested.except_entry_count %}{% if excluded %},
+                      <span class="text-muted" data-bs-toggle="tooltip" title="{% trans "Values excluded inside this group (and its nested groups). They are not subtracted from its values here; the rules of policies apply them." %}">{% blocktrans trimmed %}{{ excluded }} excluded{% endblocktrans %}</span>{% endif %}{% endwith %}
+                  {% elif warning %}
+                    <span data-bs-toggle="tooltip" title="{{ warning }}">{{ warning }}</span>
+                  {% else %}
+                    <span class="font-monospace">
+                      {% for entry in member.entries|slice:":10" %}{{ entry.label }}{% if not forloop.last %}, {% endif %}{% endfor %}{% if member.entries|length > 10 %}, … (+{{ member.entries|length|add:"-10" }}){% endif %}
+                    </span>
+                  {% endif %}
+                </td>
+                <td data-sort="{{ member.obj.description }}"{% if warning %} class="bg-red-lt"{% endif %}>{{ member.obj.description|placeholder }}</td>
+                <td data-sort="{{ member.excluded|yesno:'1,0' }}"{% if warning %} class="bg-red-lt"{% endif %}>{% checkmark member.excluded show_false=False %}</td>
+              </tr>
+            {% endwith %}
+          {% empty %}
+            <tr>
+              <td colspan="5" class="text-muted">{% trans "This group has no members." %}</td>
+            </tr>
+          {% endfor %}
+          {% if members %}
+            <tr hidden data-fwm-members-empty>
+              <td colspan="5" class="text-muted">{% trans "No matching members." %}</td>
+            </tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
   </div>
+  {% if members %}
+    <script src="{% static 'netbox_firewall_manager/members.js' %}" defer></script>
+  {% endif %}
 {% endblock panel_content %}

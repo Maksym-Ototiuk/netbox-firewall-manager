@@ -7,7 +7,15 @@ schema can change without a migration path (see the README, *Upgrading*).
 ## Unreleased
 
 No database migration is needed: upgrade from 0.2.0 without
-`migrate netbox_firewall_manager zero`, the data of the plugin is kept.
+`migrate netbox_firewall_manager zero`, the data of the plugin is kept. The
+plugin has static files now: run `manage.py collectstatic` after the
+upgrade.
+
+### Added
+
+- The member table of the group page can be sorted by any column (click
+  the header, again for the reverse order; addresses by value, names in
+  natural order) and has a quick search by name, value and description.
 
 ### Changed
 

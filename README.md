@@ -183,7 +183,13 @@ The group page shows:
 - on the right, the tags, comments, and a **summary** per member kind in the
   form *direct members / resolved values*;
 - at the bottom, the **members** with their type, name, value (for a
-  device, its primary IP addresses) and description.
+  device, its primary IP addresses) and description: one row per direct
+  member, a nested group is one row with its number of values. Click a
+  column header to sort by it (again for the reverse order): addresses sort
+  by value, IPv4 before IPv6, names in natural order (`host9` before
+  `host10`). The **quick search** above the table finds members by name,
+  value or description (part of the text, case ignored); it does not look
+  into the values of nested groups.
 
 Excluded members of nested groups are not subtracted from the values of the
 parent group on its page; they are counted instead: the summary row
@@ -334,11 +340,13 @@ PLUGINS_CONFIG = {
 }
 ```
 
-Apply the database migrations, update the search index and restart NetBox:
+Apply the database migrations, collect the static files (the scripts of
+the plugin), update the search index and restart NetBox:
 
 ```shell
 cd /opt/netbox/netbox
 python3 manage.py migrate netbox_firewall_manager
+python3 manage.py collectstatic --no-input
 python3 manage.py reindex --lazy
 sudo systemctl restart netbox netbox-rq
 ```
