@@ -6,7 +6,7 @@ with **UFW** or **nftables**, deployed with the Ansible roles
 [ansible-role-ufw](https://github.com/Maksym-Ototiuk/ansible-role-ufw) and
 [ansible-role-nft](https://github.com/Maksym-Ototiuk/ansible-role-nft).
 
-> **Status: alpha.** Version 0.2.0 contains the building blocks of policies:
+> **Status: alpha.** Version 0.3.0 contains the building blocks of policies:
 > **objects, groups and personal access methods**. Policies, rules,
 > rendering and deployment are planned (see [TODO](#todo)). Until version 1.0
 > the database schema can change without a migration path, see
@@ -300,6 +300,7 @@ is compliant.
 | ------ | ------------- | ----------- |
 | 0.1.x  | 4.7.7 – 4.7.x | 3.12 – 3.14 |
 | 0.2.x  | 4.7.7 – 4.7.x | 3.12 – 3.14 |
+| 0.3.x  | 4.7.7 – 4.7.x | 3.12 – 3.14 |
 
 ## Installation
 

@@ -4,7 +4,7 @@ All notable changes to netbox-firewall-manager. The versions follow
 [semantic versioning](https://semver.org/). Until version 1.0 the database
 schema can change without a migration path (see the README, *Upgrading*).
 
-## Unreleased
+## 0.3.0 (2026-12-22)
 
 No database migration is needed: upgrade from 0.2.0 without
 `migrate netbox_firewall_manager zero`, the data of the plugin is kept. The

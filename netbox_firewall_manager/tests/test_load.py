@@ -12,7 +12,7 @@ class VersionTestCase(SimpleTestCase):
     """
 
     def test_version(self):
-        assert __version__ == '0.2.0'
+        assert __version__ == '0.3.0'
 
 
 class NavigationTestCase(SimpleTestCase):
