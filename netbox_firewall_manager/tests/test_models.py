@@ -285,8 +285,14 @@ class InterfaceObjectTestCase(TestCase):
         self.assertEqual(obj.interface_name, 'wg0')
         self.assertEqual(obj.value_display, 'wg0')
 
+    def test_names_of_network_devices(self):
+        # As in NetBox: Linux rules are not checked
+        for name in ('GigabitEthernet0/1', 'eth0:1', 'Ethernet 1/1', 'a' * 64):
+            with self.subTest(name):
+                self.assertEqual(make_interface('', name).interface_name, name)
+
     def test_invalid_name(self):
-        for name in ('', 'a' * 16, 'eth 0', 'eth0:1', 'a/b'):
+        for name in ('', '  ', 'a' * 65):
             with self.subTest(name):
                 with self.assertRaises(ValidationError) as cm:
                     make_interface(f'Interface {name}', name)

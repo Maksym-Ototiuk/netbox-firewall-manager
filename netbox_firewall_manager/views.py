@@ -16,7 +16,6 @@ from netbox.object_actions import (
     BulkRename,
     DeleteObject,
     EditObject,
-    ObjectAction,
 )
 from netbox.ui import layout
 from netbox.ui.panels import CommentsPanel, RelatedObjectsPanel
@@ -42,9 +41,9 @@ from .ui.panels import (
     object_usage,
 )
 from .utils import (
-    expand_address_patterns,
-    expand_interface_patterns,
-    expand_port_patterns,
+    expand_address_pattern,
+    expand_interface_pattern,
+    expand_port_pattern,
 )
 
 #
@@ -140,24 +139,13 @@ def _object_queryset():
     )
 
 
-class BulkAddObject(ObjectAction):
-    """
-    Create many objects from a pattern.
-    """
-
-    name = 'bulk_add'
-    label = _('Bulk Create')
-    permissions_required = {'add'}
-    template_name = 'netbox_firewall_manager/buttons/bulk_add.html'
-
-
 @register_model_view(models.FirewallObject, 'list', path='', detail=False)
 class FirewallObjectListView(generic.ObjectListView):
     queryset = _object_queryset()
     table = tables.FirewallObjectTable
     filterset = filtersets.FirewallObjectFilterSet
     filterset_form = forms.FirewallObjectFilterForm
-    actions = (AddObject, BulkAddObject, BulkImport, BulkExport, BulkEdit, BulkRename, BulkDelete)
+    actions = (AddObject, BulkImport, BulkExport, BulkEdit, BulkRename, BulkDelete)
 
 
 @register_model_view(models.FirewallObject)
@@ -193,8 +181,8 @@ class FirewallObjectEditView(generic.ObjectEditView):
 @register_model_view(models.FirewallObject, 'bulk_add', path='bulk-add', detail=False)
 class FirewallObjectBulkCreateView(generic.BulkCreateView):
     """
-    Create many addresses, services or interfaces from a pattern: one object
-    per value. The name of each object is rendered from the name field, where
+    Create many addresses, services or interfaces from one pattern, as NetBox
+    creates interfaces or IP addresses: one object per value. The name of each object is rendered from the name field, where
     {value} (and {protocol}, the service type, for services) are replaced;
     without a name, the objects have none.
     """
@@ -208,10 +196,10 @@ class FirewallObjectBulkCreateView(generic.BulkCreateView):
         object_type = request.POST.get('type')
         pattern = request.POST.get('pattern', '')
         if object_type == ObjectTypeChoices.TYPE_SERVICE:
-            return expand_port_patterns(pattern)
+            return expand_port_pattern(pattern)
         if object_type == ObjectTypeChoices.TYPE_INTERFACE:
-            return expand_interface_patterns(pattern)
-        return expand_address_patterns(pattern)
+            return expand_interface_pattern(pattern)
+        return expand_address_pattern(pattern)
 
     def _create_objects(self, form, request):
         try:

@@ -12,15 +12,6 @@ def _add_button(model):
     )
 
 
-def _bulk_add_button(model):
-    return PluginMenuButton(
-        link=f'plugins:netbox_firewall_manager:{model}_bulk_add',
-        title=_('Bulk Create'),
-        icon_class='mdi mdi-plus-box-multiple',
-        permissions=[f'netbox_firewall_manager.add_{model}'],
-    )
-
-
 def _import_button(model):
     return PluginMenuButton(
         link=f'plugins:netbox_firewall_manager:{model}_bulk_import',
@@ -48,15 +39,9 @@ menu = PluginMenu(
         (
             _('Objects & Groups'),
             (
-                _item(
-                    'firewallobject',
-                    _('Objects'),
-                    buttons=(
-                        _add_button('firewallobject'),
-                        _bulk_add_button('firewallobject'),
-                        _import_button('firewallobject'),
-                    ),
-                ),
+                # Add and Import, as in NetBox menus; Bulk Create is a tab of
+                # the add form
+                _item('firewallobject', _('Objects')),
                 _item('firewallgroup', _('Groups')),
             ),
         ),

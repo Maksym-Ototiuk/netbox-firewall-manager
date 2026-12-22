@@ -111,16 +111,23 @@ class FirewallObjectViewTestCase(ModelViewTestCase, ViewTestCases.PrimaryObjectV
     def test_bulk_add_services(self):
         self.add_permissions('netbox_firewall_manager.add_firewallobject')
         data = {
-            'pattern': '6[1-2]00, 8000-8100',
+            'pattern': '6[1-2]00',
             'type': 'service',
             'service_type': 'udp',
             'name': '{protocol}-{value}',
         }
-        response = self.client.post(reverse('plugins:netbox_firewall_manager:firewallobject_bulk_add'), data)
+        url = reverse('plugins:netbox_firewall_manager:firewallobject_bulk_add')
+        response = self.client.post(url, data)
         self.assertHttpStatus(response, 302)
+        self.assertHttpStatus(self.client.post(url, {**data, 'pattern': '8000-8100'}), 302)
         created = FirewallObject.objects.filter(name__startswith='udp-').order_by('name')
         self.assertEqual([o.name for o in created], ['udp-6100', 'udp-6200', 'udp-8000-8100'])
         self.assertEqual(created[2].service_entries, ['udp/8000-8100'])
+
+        # One pattern, as in NetBox: a list is refused
+        response = self.client.post(url, {**data, 'pattern': '80, 443'})
+        self.assertHttpStatus(response, 200)
+        self.assertContains(response, 'is not a port or a port range')
 
     # Related objects offered in the forms are limited to those the user may view
     @override_settings(EXEMPT_VIEW_PERMISSIONS=['*'])
@@ -140,6 +147,8 @@ class FirewallObjectViewTestCase(ModelViewTestCase, ViewTestCases.PrimaryObjectV
         # The list shows objects without a name by their value, linked to the object
         response = self.client.get(reverse('plugins:netbox_firewall_manager:firewallobject_list'))
         self.assertContains(response, f'<a href="{created[0].get_absolute_url()}">{created[0]}</a>', html=True)
+        # Bulk Create is a tab of the add form: neither the list nor the menu has a button for it
+        self.assertNotContains(response, reverse('plugins:netbox_firewall_manager:firewallobject_bulk_add'))
 
     # Related objects offered in the forms are limited to those the user may view
     @override_settings(EXEMPT_VIEW_PERMISSIONS=['*'])
@@ -156,9 +165,13 @@ class FirewallObjectViewTestCase(ModelViewTestCase, ViewTestCases.PrimaryObjectV
         created = dict(FirewallObject.objects.filter(type='interface').values_list('interface_name', 'name'))
         self.assertEqual(created, {'wg0': 'Tunnel', 'tun0': ''})
 
-        response = self.client.post(url, post_data({'name': 'Bad', 'type': 'interface', 'interface_name': 'eth 0'}))
+        # Names of network devices are accepted: Linux rules are not checked
+        data = post_data({'type': 'interface', 'interface_name': 'GigabitEthernet0/1'})
+        self.assertHttpStatus(self.client.post(url, data), 302)
+
+        response = self.client.post(url, post_data({'name': 'Bad', 'type': 'interface', 'interface_name': 'a' * 65}))
         self.assertHttpStatus(response, 200)
-        self.assertContains(response, 'not a valid Linux interface name')
+        self.assertContains(response, 'Ensure this value has at most 64 characters')
 
     def test_interface_detail(self):
         self.add_permissions('netbox_firewall_manager.view_firewallobject')
@@ -172,14 +185,14 @@ class FirewallObjectViewTestCase(ModelViewTestCase, ViewTestCases.PrimaryObjectV
     def test_bulk_add_interfaces(self):
         self.add_permissions('netbox_firewall_manager.add_firewallobject')
         url = reverse('plugins:netbox_firewall_manager:firewallobject_bulk_add')
-        data = {'pattern': 'wg[0-1], tun0', 'type': 'interface', 'name': 'if-{value}'}
+        data = {'pattern': 'Gi0/[1-2]', 'type': 'interface', 'name': 'if-{value}'}
         self.assertHttpStatus(self.client.post(url, data), 302)
         created = dict(FirewallObject.objects.filter(name__startswith='if-').values_list('name', 'interface_name'))
-        self.assertEqual(created, {'if-wg0': 'wg0', 'if-wg1': 'wg1', 'if-tun0': 'tun0'})
+        self.assertEqual(created, {'if-Gi0/1': 'Gi0/1', 'if-Gi0/2': 'Gi0/2'})
 
-        response = self.client.post(url, {'pattern': 'veth[0-1]-with-a-long-name', 'type': 'interface'})
+        response = self.client.post(url, {'pattern': f'veth[0-1]-{"a" * 64}', 'type': 'interface'})
         self.assertHttpStatus(response, 200)
-        self.assertContains(response, 'not a valid Linux interface name')
+        self.assertContains(response, 'at most 64 characters')
 
     # Related objects offered in the forms are limited to those the user may view
     @override_settings(EXEMPT_VIEW_PERMISSIONS=['*'])
@@ -383,3 +396,6 @@ class FirewallGroupViewTestCase(ModelViewTestCase, ViewTestCases.PrimaryObjectVi
         self.assertHttpStatus(response, 200)
         self.assertContains(response, '10.0.0.1')
         self.assertContains(response, '10.0.0.2')
+        # The summary has a row per member kind, without a total
+        self.assertContains(response, 'Summary')
+        self.assertNotContains(response, '>Total<')

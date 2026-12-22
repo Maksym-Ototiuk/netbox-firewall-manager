@@ -243,8 +243,6 @@ class GroupSummaryPanel(panels.ObjectPanel):
         ctx['title'] = self.title
         resolution = context.get('resolution')
         ctx['rows'] = resolution.summary if resolution else []
-        ctx['total_direct'] = sum(r['direct'] for r in ctx['rows'] if not r.get('excluded'))
-        ctx['total_resolved'] = len(resolution.include_entries) if resolution else 0
         ctx['value_label'] = {
             GroupTypeChoices.TYPE_ADDRESS: _('addresses'),
             GroupTypeChoices.TYPE_SERVICE: _('services'),

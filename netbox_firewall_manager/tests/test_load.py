@@ -31,6 +31,20 @@ class NavigationTestCase(SimpleTestCase):
         )
         self.assertEqual([str(group.label) for group in menu.groups], ['Objects & Groups', 'Access', 'Settings'])
 
+    def test_object_buttons(self):
+        """
+        Objects have Add and Import, as NetBox menus; Bulk Create is a tab of
+        the add form.
+        """
+        item = menu.groups[0].items[0]
+        self.assertEqual(
+            [button.link for button in item.buttons],
+            [
+                'plugins:netbox_firewall_manager:firewallobject_add',
+                'plugins:netbox_firewall_manager:firewallobject_bulk_import',
+            ],
+        )
+
 
 class AppTest(APITestCase):
     """

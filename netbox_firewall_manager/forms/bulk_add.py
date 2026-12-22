@@ -42,14 +42,14 @@ class FirewallObjectBulkAddPatternForm(forms.Form):
         label=_('Pattern'),
         help_text=mark_safe(
             _(
-                'One object is created for each value. Values are separated by commas or spaces; '
-                'patterns are expanded as in NetBox.<br>'
+                'One pattern, as in NetBox: one object is created for each value it expands to. '
+                'Commas and ranges go inside square brackets.<br>'
                 'Addresses: <code>10.0.[1-3].0/24</code> creates three networks, '
                 '<code>192.0.2.[10,20]</code> two hosts.<br>'
                 'Services (one port or port range each): <code>6[1-3]00</code> creates 6100, 6200 '
-                'and 6300, <code>80, 443, 8000-8100</code> three services.<br>'
-                'Interfaces (one interface name each): <code>wg[0-3]</code> creates wg0 to wg3, '
-                '<code>tun[0,2], wg0</code> three interfaces.'
+                'and 6300, <code>8000-8100</code> one service with the range.<br>'
+                'Interfaces: <code>wg[0-3]</code> creates wg0 to wg3, <code>Gi0/[1-3]</code> '
+                'Gi0/1 to Gi0/3, <code>[ge,xe]-0/0/[0-1]</code> four interfaces.'
             )
         ),
     )

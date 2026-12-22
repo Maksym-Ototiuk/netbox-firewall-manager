@@ -12,6 +12,21 @@ schema can change without a migration path (see the README, *Upgrading*).
   with the duplicated values as before.
 - The column *Duplicates* of the group list marks groups with duplicates in
   orange and shows a dash for the others, instead of a red cross.
+- Interface objects take any name of 1 to 64 characters, as NetBox
+  interfaces, for example `GigabitEthernet0/1`: the Linux rules (15
+  characters, no spaces, `/` or `:`) are no longer checked.
+- *Bulk Create* takes one pattern, as NetBox: `Gi0/[1-3]` creates three
+  interfaces, `6[1-3]00` three services. Lists separated by commas or spaces
+  (`80, 443`, `tun0 wg0`) are no longer accepted; lists go inside square
+  brackets. The port list of a service (`80, 443`) is unchanged.
+- The menu item *Objects* has the buttons *Add* and *Import*, as NetBox
+  menus. *Bulk Create* is the tab of the add form.
+- The README lists all settings with their default values.
+
+### Removed
+
+- The row *Total* of the group summary.
+- The *Bulk Create* buttons in the menu and on the object list.
 
 ## 0.2.0 (2026-12-14)
 

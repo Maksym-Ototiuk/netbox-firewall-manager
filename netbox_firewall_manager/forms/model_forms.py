@@ -273,8 +273,9 @@ class FirewallObjectForm(PrimaryModelForm):
     interface_name = forms.CharField(
         label=_('Interface name'),
         required=False,
+        max_length=64,
         help_text=_(
-            'Linux interface name, up to 15 characters, for example wg0. For an interface that is in NetBox, '
+            'Interface name, for example wg0, port1 or GigabitEthernet0/1. For an interface that is in NetBox, '
             'no object is needed: rules use the interfaces of NetBox directly.'
         ),
     )

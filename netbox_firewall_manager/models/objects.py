@@ -235,7 +235,7 @@ class FirewallObject(PrimaryModel):
         verbose_name=_('interface name'),
         max_length=64,
         blank=True,
-        help_text=_('Linux interface name, for example wg0'),
+        help_text=_('Interface name, for example wg0, port1 or GigabitEthernet0/1'),
     )
 
     clone_fields = (
@@ -435,7 +435,8 @@ class FirewallObject(PrimaryModel):
 
     def _clean_interface(self):
         """
-        The name of an interface object must be a valid Linux interface name.
+        An interface object needs a name, of 1 to 64 characters as in NetBox.
+        Whether the device accepts it is up to the administrator.
         """
         self.interface_name = (self.interface_name or '').strip()
         try:

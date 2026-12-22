@@ -88,7 +88,11 @@ class FirewallObjectAPITestCase(APITestCase, APIViewTestCases.APIViewTestCase):
         self.assertEqual((response.data['name'], response.data['display']), ('', 'wg0'))
         self.assertEqual(FirewallObject.objects.get(pk=response.data['id']).interface_name, 'wg0')
 
-        data = {'name': 'Bad', 'type': 'interface', 'interface_name': 'eth0:1'}
+        data = {'type': 'interface', 'interface_name': 'GigabitEthernet0/1'}
+        response = self.client.post(self._get_list_url(), data, format='json', **self.header)
+        self.assertHttpStatus(response, status.HTTP_201_CREATED)
+
+        data = {'name': 'Bad', 'type': 'interface', 'interface_name': 'a' * 65}
         response = self.client.post(self._get_list_url(), data, format='json', **self.header)
         self.assertHttpStatus(response, status.HTTP_400_BAD_REQUEST)
 

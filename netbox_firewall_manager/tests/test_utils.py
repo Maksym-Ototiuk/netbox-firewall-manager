@@ -2,8 +2,9 @@ from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase
 
 from netbox_firewall_manager.utils import (
-    expand_address_patterns,
-    expand_interface_patterns,
+    expand_address_pattern,
+    expand_interface_pattern,
+    expand_port_pattern,
     expand_port_patterns,
     format_port_ranges,
     parse_host,
@@ -28,7 +29,17 @@ class SplitItemsTestCase(SimpleTestCase):
 class PortTestCase(SimpleTestCase):
 
     def test_patterns(self):
+        # The port list of a service
         self.assertEqual(expand_port_patterns('6[1-3]00, 22'), ['6100', '6200', '6300', '22'])
+
+    def test_bulk_create_pattern(self):
+        # Bulk Create: one pattern, one port or range per value
+        self.assertEqual(expand_port_pattern(' 6[1,3]00 '), ['6100', '6300'])
+        self.assertEqual(expand_port_pattern('8000-8100'), ['8000-8100'])
+        self.assertEqual(expand_port_pattern(''), [])
+        for value in ('80, 443', '80 443', 'http'):
+            with self.subTest(value=value), self.assertRaises(ValidationError):
+                expand_port_pattern(value)
 
     def test_parse_and_merge(self):
         ranges = parse_port_ranges('443, 80, 81, 8000-8100, 8050, 9000:9010')
@@ -68,26 +79,34 @@ class AddressTestCase(SimpleTestCase):
 
     def test_address_patterns(self):
         self.assertEqual(
-            expand_address_patterns('10.0.[1-3].0/24'),
+            expand_address_pattern('10.0.[1-3].0/24'),
             ['10.0.1.0/24', '10.0.2.0/24', '10.0.3.0/24'],
         )
-        self.assertEqual(expand_address_patterns('2001:db8::[a-b]'), ['2001:db8::a', '2001:db8::b'])
+        self.assertEqual(expand_address_pattern('2001:db8::[a-b]'), ['2001:db8::a', '2001:db8::b'])
+        # One pattern: a list stays one value, which the address field rejects
+        self.assertEqual(expand_address_pattern('10.0.0.1, 10.0.0.2'), ['10.0.0.1, 10.0.0.2'])
 
 
 class InterfaceNameTestCase(SimpleTestCase):
 
     def test_patterns(self):
-        self.assertEqual(expand_interface_patterns('eth[0-2], wg0'), ['eth0', 'eth1', 'eth2', 'wg0'])
-        self.assertEqual(expand_interface_patterns('[ge,xe]-[0-1]'), ['ge-0', 'ge-1', 'xe-0', 'xe-1'])
-        self.assertEqual(expand_interface_patterns('ens[3,5] bond0'), ['ens3', 'ens5', 'bond0'])
+        # One pattern, as NetBox expands the names of new interfaces
+        self.assertEqual(expand_interface_pattern('eth[0-2]'), ['eth0', 'eth1', 'eth2'])
+        self.assertEqual(expand_interface_pattern('Gi0/[1-3]'), ['Gi0/1', 'Gi0/2', 'Gi0/3'])
+        self.assertEqual(expand_interface_pattern('[ge,xe]-0/0/[0-1]'), ['ge-0/0/0', 'ge-0/0/1', 'xe-0/0/0', 'xe-0/0/1'])
+        # Commas and spaces outside brackets belong to the name
+        self.assertEqual(expand_interface_pattern(' GigabitEthernet 0/[1-2] '), ['GigabitEthernet 0/1', 'GigabitEthernet 0/2'])
+        self.assertEqual(expand_interface_pattern('tun0, wg0'), ['tun0, wg0'])
+        self.assertEqual(expand_interface_pattern(''), [])
 
     def test_valid_names(self):
-        for name in ('eth0', 'ens3', 'wg0', 'br-0a1b2c3d4e5f', 'eth0.100', 'veth_1@if2', 'a' * 15):
+        # As in NetBox: any text up to 64 characters; Linux rules are not checked
+        for name in ('eth0', 'wg0', 'eth0.100', 'eth0:1', 'Gi1/0/1', 'GigabitEthernet 0/1', 'port1', 'a' * 64):
             with self.subTest(name):
                 validate_interface_name(name)
 
     def test_invalid_names(self):
-        for name in ('', 'a' * 16, 'eth 0', 'eth0:1', 'Gi1/0/1', '.', '..', 'eth"0', "eth'0", 'eth\\0', 'ethé'):
+        for name in ('', 'a' * 65):
             with self.subTest(name):
                 with self.assertRaises(ValidationError):
                     validate_interface_name(name)

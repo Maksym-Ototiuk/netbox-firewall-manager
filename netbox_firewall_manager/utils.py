@@ -3,7 +3,8 @@ Parsing and formatting of addresses, ports and interface names.
 
 Patterns use the NetBox syntax for bulk creation: `6[1-3]00` expands to
 6100, 6200 and 6300, `10.0.[1-3].0/24` to three networks, `eth[0-3]` to
-four interface names.
+four interface names. As in NetBox, Bulk Create takes one pattern; only the
+port list of a service is a list (`80, 443`).
 """
 
 import re
@@ -26,8 +27,9 @@ __all__ = (
     'MAX_EXPANDED_ITEMS',
     'PORT_MAX',
     'PORT_MIN',
-    'expand_address_patterns',
-    'expand_interface_patterns',
+    'expand_address_pattern',
+    'expand_interface_pattern',
+    'expand_port_pattern',
     'expand_port_patterns',
     'format_port_ranges',
     'max_prefixlen',
@@ -81,6 +83,23 @@ def _check_size(values):
         )
 
 
+def _expand_alphanumeric(text):
+    """
+    Expand one pattern as NetBox expands the names of new interfaces:
+    `eth[0-1]` gives ['eth0', 'eth1'], `[ge,xe]-0/0/[0-1]` four names. Text
+    without a pattern is one value, commas and spaces included.
+    """
+    text = (text or '').strip()
+    if not text:
+        return []
+    if re.search(ALPHANUMERIC_EXPANSION_PATTERN, text):
+        values = [str(value) for value in expand_alphanumeric_pattern(text)]
+    else:
+        values = [text]
+    _check_size(values)
+    return values
+
+
 #
 # Ports
 #
@@ -88,9 +107,9 @@ def _check_size(values):
 
 def expand_port_patterns(text):
     """
-    Expand a list of ports, port ranges and patterns into a list of strings,
-    one port or range per item: `80, 6[1-3]00, 8000-8100` gives
-    ['80', '6100', '6200', '6300', '8000-8100'].
+    Expand the port list of a service (ports, port ranges and patterns) into
+    a list of strings, one port or range per item: `80, 6[1-3]00, 8000-8100`
+    gives ['80', '6100', '6200', '6300', '8000-8100'].
     """
     values = []
     for item in split_items(text):
@@ -153,6 +172,18 @@ def merge_port_ranges(bounds):
         else:
             merged.append((lower, upper))
     return merged
+
+
+def expand_port_pattern(text):
+    """
+    Expand one port pattern of Bulk Create into ports or port ranges, one
+    service each: `6[1-3]00` gives ['6100', '6200', '6300'], `8000-8100` one
+    range. Lists (`80, 443`) are not accepted.
+    """
+    values = _expand_alphanumeric(text)
+    for value in values:
+        parse_port_range(value)
+    return values
 
 
 def parse_port_ranges(text):
@@ -271,20 +302,22 @@ def parse_wildcard_mask(text):
     return mask
 
 
-def expand_address_patterns(text):
+def expand_address_pattern(text):
     """
-    Expand a list of addresses or networks with patterns into a list of
-    strings: `10.0.[1-3].0/24` gives three networks.
+    Expand one address pattern of Bulk Create, as NetBox expands new IP
+    addresses: `10.0.[1-3].0/24` gives three networks. Text without a pattern
+    is one address.
     """
-    values = []
-    for item in split_items(text):
-        if re.search(IP4_EXPANSION_PATTERN, item) and ':' not in item:
-            values.extend(expand_ipnetwork_pattern(item, 4))
-        elif re.search(IP6_EXPANSION_PATTERN, item) and ':' in item:
-            values.extend(expand_ipnetwork_pattern(item, 6))
-        else:
-            values.append(item)
-        _check_size(values)
+    text = (text or '').strip()
+    if not text:
+        return []
+    if re.search(IP4_EXPANSION_PATTERN, text) and ':' not in text:
+        values = list(expand_ipnetwork_pattern(text, 4))
+    elif re.search(IP6_EXPANSION_PATTERN, text) and ':' in text:
+        values = list(expand_ipnetwork_pattern(text, 6))
+    else:
+        values = [text]
+    _check_size(values)
     return values
 
 
@@ -292,47 +325,31 @@ def expand_address_patterns(text):
 # Interface names
 #
 
-# Linux interface names are at most 15 characters long (IFNAMSIZ - 1)
-INTERFACE_NAME_MAX_LENGTH = 15
-
-# Characters that Linux does not allow in interface names, and quotes, which the firewall configurations cannot
-# hold either
-INTERFACE_NAME_INVALID = re.compile(r'[\s/:"\'\\]')
+# As the name of a NetBox interface (dcim.Interface, virtualization.VMInterface)
+INTERFACE_NAME_MAX_LENGTH = 64
 
 
 def validate_interface_name(name):
     """
-    Raise a ValidationError unless `name` is a valid Linux interface name:
-    1 to 15 printable ASCII characters, no whitespace, "/", ":" or quotes,
-    and not "." or "..".
+    Raise a ValidationError unless `name` can be an interface name: as in
+    NetBox, any text of 1 to 64 characters. Whether the device accepts the
+    name (Linux allows 15 characters, no spaces, "/" or ":") is up to the
+    administrator, as for any other value.
     """
     if not name:
         raise ValidationError(_('Enter the interface name.'))
-    if (
-        len(name) > INTERFACE_NAME_MAX_LENGTH
-        or name in ('.', '..')
-        or not name.isascii()
-        or not name.isprintable()
-        or INTERFACE_NAME_INVALID.search(name)
-    ):
+    if len(name) > INTERFACE_NAME_MAX_LENGTH:
         raise ValidationError(
-            _(
-                '"{name}" is not a valid Linux interface name: use up to {length} characters, without spaces, '
-                '"/", ":" or quotes.'
-            ).format(name=name, length=INTERFACE_NAME_MAX_LENGTH)
+            _('The interface name "{name}" is longer than {length} characters.').format(
+                name=name, length=INTERFACE_NAME_MAX_LENGTH
+            )
         )
 
 
-def expand_interface_patterns(text):
+def expand_interface_pattern(text):
     """
-    Expand a list of interface names with patterns, as NetBox does when it
-    creates interfaces: `eth[0-2], wg0` gives ['eth0', 'eth1', 'eth2', 'wg0'].
+    Expand one interface name pattern of Bulk Create, as NetBox does when it
+    creates interfaces: `eth[0-2]` gives ['eth0', 'eth1', 'eth2'],
+    `Gi0/[1-3]` three names.
     """
-    values = []
-    for item in split_items(text):
-        if re.search(ALPHANUMERIC_EXPANSION_PATTERN, item):
-            values.extend(str(value) for value in expand_alphanumeric_pattern(item))
-        else:
-            values.append(item)
-        _check_size(values)
-    return values
+    return _expand_alphanumeric(text)

@@ -122,7 +122,8 @@ class FirewallObjectImportForm(PrimaryModelImportForm):
     interface_name = forms.CharField(
         label=_('Interface name'),
         required=False,
-        help_text=_('Interfaces: the Linux interface name, for example wg0'),
+        max_length=64,
+        help_text=_('Interfaces: the interface name, for example wg0 or GigabitEthernet0/1'),
     )
 
     class Meta:

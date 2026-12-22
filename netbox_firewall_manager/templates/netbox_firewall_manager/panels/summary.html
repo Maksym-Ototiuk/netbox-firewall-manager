@@ -39,13 +39,5 @@
         <td colspan="2" class="text-muted">{% trans "No members" %}</td>
       </tr>
     {% endfor %}
-    {% if rows %}
-      <tr>
-        <th scope="row">{% trans "Total" %}</th>
-        <td class="text-end fw-bold">
-          <span data-bs-toggle="tooltip" title="{{ summary_help }}">{{ total_direct }} / {{ total_resolved }}</span>
-        </td>
-      </tr>
-    {% endif %}
   </table>
 {% endblock panel_content %}

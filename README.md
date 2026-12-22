@@ -48,8 +48,8 @@ resolves to.
 - Interface objects: names of network interfaces that are not in NetBox,
   for the interface of rules.
 - Optional object names: an object without a name is shown by its value.
-- Bulk create with patterns, for example `10.0.[1-3].0/24`, `6[1-3]00` or
-  `wg[0-3]`: one object per value.
+- Bulk create from one pattern, as in NetBox, for example
+  `10.0.[1-3].0/24`, `6[1-3]00` or `Gi0/[1-3]`: one object per value.
 - A default address group **Internet**: any IPv4 and IPv6 address except
   private, special-purpose and reserved networks.
 - Address groups with address objects, NetBox IP addresses, prefixes,
@@ -86,7 +86,7 @@ first: the form shows the fields of that type.
 | Service   | ICMP     | ICMP or ICMPv6, optional type and code                   |
 | Service   | IP       | IP protocol number, for example `47` (GRE)               |
 | Target    | –        | firewall, device or VM, management address, port         |
-| Interface | –        | a Linux interface name, for example `wg0`                |
+| Interface | –        | an interface name, for example `wg0` or `Gi0/1`          |
 
 A service with several ports, or a TCP/UDP service, is shown with an
 *Expanded* note: it becomes one rule entry per protocol and port.
@@ -108,23 +108,30 @@ ID.
 **Interface objects** give the interface of rules (`in on wg0` in UFW,
 `iifname` / `oifname` in nftables) for interfaces that are not in NetBox.
 An interface of a NetBox device or virtual machine needs no object: put it
-into an interface group, or (planned) directly into a rule. The name must be
-a Linux interface name: 1 to 15 characters, without spaces, `/`, `:` or
-quotes; wildcards such as `eth*` are not supported.
+into an interface group, or (planned) directly into a rule. The name is
+any text of 1 to 64 characters, as the name of a NetBox interface, for
+example `wg0`, `port1` or `GigabitEthernet0/1`. The plugin does not check
+that the device accepts the name (Linux: up to 15 characters, without
+spaces, `/` or `:`): as with an address, a wrong name makes a rule that does
+not work. Wildcards such as `eth*` are not supported.
 
 ### Bulk create
 
 *Bulk Create* creates many addresses, services or interfaces at once. Open
-it with the button in the menu (next to *Objects*), on the object list, or
-with the tab of the add form. Enter a pattern; each value becomes one
-object:
+it with the tab *Bulk Create* of the add form (the button *Add* next to
+*Objects* in the menu or on the object list). Enter one pattern, as when
+NetBox creates interfaces or IP addresses; each value it expands to becomes
+one object. Lists and ranges go inside square brackets:
 
 - addresses: `10.0.[1-3].1` creates three hosts; with the address type
   *Network*, `10.[1-2].0.0/16` creates two networks;
-- services: `6[1-3]00, 8000-8100` creates one TCP, UDP or TCP/UDP service
-  per port or range;
-- interfaces: the patterns of NetBox, for example `wg[0-3]` or
-  `tun[0,2], wg0`.
+- services: `6[1-3]00` creates three TCP, UDP or TCP/UDP services, one per
+  port; `8000-8100` creates one service with the range;
+- interfaces: `wg[0-3]` creates `wg0` to `wg3`, `Gi0/[1-3]` creates `Gi0/1`
+  to `Gi0/3`, `[ge,xe]-0/0/[0-1]` four interfaces.
+
+Text outside square brackets is taken as it is: `tun0, wg0` is not a list
+but one interface name.
 
 The name is optional. Use `{value}` in it (and `{protocol}` for services:
 `tcp`, `udp` or `tcp-udp`), for example `web-{value}` or
@@ -267,7 +274,9 @@ is compliant.
 - Objects and groups that are members of a group cannot be deleted; remove
   them from the group first. The same holds for NetBox interfaces and VM
   interfaces, with their devices and virtual machines.
-- Interface names are Linux names only, without wildcards (`veth*`).
+- Interface names are not checked against the rules of the device (for
+  Linux: up to 15 characters, without spaces, `/` or `:`); wildcards
+  (`veth*`) are not supported.
 - Groups are recalculated in the request that changes them. Very large group
   hierarchies can make such requests slower.
 - No policies, rules or deployment yet: access methods are stored, but not
@@ -356,6 +365,25 @@ configuration.
 | `previous_encryption_keys`   | `[]`    | Former keys, used only to decrypt secrets while the key is changed. |
 | `require_ssh_key_passphrase` | `True`  | SSH keys must be protected by a passphrase. |
 | `create_default_objects`     | `True`  | Create the group *Internet* and its objects when the plugin tables are created. |
+
+All settings with their default values:
+
+```python
+PLUGINS_CONFIG = {
+    'netbox_firewall_manager': {
+        # Key that encrypts the secrets of access methods, at least 32
+        # characters. Without it, access methods cannot be added.
+        'encryption_key': None,
+        # Former keys: only decrypt secrets while the key is changed
+        'previous_encryption_keys': [],
+        # SSH keys must be protected by a passphrase
+        'require_ssh_key_passphrase': True,
+        # Create the group Internet and its objects when the plugin tables
+        # are created
+        'create_default_objects': True,
+    },
+}
+```
 
 Generate the encryption key once and keep it with the NetBox configuration
 (it is not stored in the database, so a database dump alone does not reveal
