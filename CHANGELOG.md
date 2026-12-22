@@ -4,11 +4,12 @@ All notable changes to netbox-firewall-manager. The versions follow
 [semantic versioning](https://semver.org/). Until version 1.0 the database
 schema can change without a migration path (see the README, *Upgrading*).
 
-## Unreleased
+## 0.3.0 (2026-12-22)
 
-The database schema changed: remove the tables of 0.3.0 with
+The database schema changed: remove the tables of 0.2.0 with
 `manage.py migrate netbox_firewall_manager zero` before upgrading (see the
-README, *Upgrading*). The data of the plugin is lost.
+README, *Upgrading*). The data of the plugin is lost. The plugin has static
+files now: run `manage.py collectstatic` after the upgrade.
 
 ### Added
 
@@ -63,16 +64,6 @@ README, *Upgrading*). The data of the plugin is lost.
   endpoints `nat-policies/`, `nat-rules/`, `nat-rule-values/`,
   `nat-policy-assignments/` and GraphQL types. Host objects and NetBox IP
   addresses used as a translated address cannot be deleted.
-
-## 0.3.0 (2026-12-22)
-
-No database migration is needed: upgrade from 0.2.0 without
-`migrate netbox_firewall_manager zero`, the data of the plugin is kept. The
-plugin has static files now: run `manage.py collectstatic` after the
-upgrade.
-
-### Added
-
 - The member table of the group page can be sorted by any column (click
   the header, again for the reverse order; addresses by value, names in
   natural order) and has a quick search by name, value and description.
