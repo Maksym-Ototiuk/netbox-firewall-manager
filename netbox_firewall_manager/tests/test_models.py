@@ -5,6 +5,7 @@ from django.db.models import ProtectedError
 from django.test import TestCase
 
 from dcim.models import Interface
+from ipam.models import IPAddress, Prefix
 from utilities.testing import create_test_device, create_test_virtualmachine
 from virtualization.models import VMInterface
 
@@ -248,12 +249,35 @@ class GroupTestCase(TestCase):
         host.delete()
         self.assertFalse(FirewallObject.objects.exists())
 
-    def test_netbox_member_deleted_with_object(self):
-        group = make_group('A')
+    def test_netbox_members_protected(self):
+        """
+        IP addresses, prefixes, devices and virtual machines that are members of a group cannot be deleted. A device
+        whose IP address is a member cannot be deleted either: NetBox would delete the IP address with it.
+        """
         device = create_test_device('Device 1')
-        add_member(group, device=device)
-        device.delete()
-        self.assertFalse(group.members.exists())
+        interface = Interface.objects.create(device=device, name='eth0', type='1000base-t')
+        ip = IPAddress.objects.create(address='192.0.2.1/24', assigned_object=interface)
+        prefix = Prefix.objects.create(prefix='10.0.0.0/8')
+        other_device = create_test_device('Device 2')
+        machine = create_test_virtualmachine('VM 1')
+        group = make_group('A')
+        members = [
+            add_member(group, ip_address=ip),
+            add_member(group, prefix=prefix),
+            add_member(group, device=other_device),
+            add_member(group, virtual_machine=machine),
+        ]
+        for netbox_object in (ip, device, prefix, other_device, machine):
+            with self.subTest(str(netbox_object)), self.assertRaises(ProtectedError):
+                netbox_object.delete()
+        self.assertEqual(group.members.count(), 4)
+
+        # Removed from the group, they can be deleted
+        for member in members:
+            member.delete()
+        for netbox_object in (device, prefix, other_device, machine):
+            netbox_object.delete()
+        self.assertFalse(IPAddress.objects.filter(pk=ip.pk).exists())
 
     def test_interface_members_protected(self):
         """

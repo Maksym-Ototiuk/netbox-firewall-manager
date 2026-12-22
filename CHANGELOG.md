@@ -6,8 +6,17 @@ schema can change without a migration path (see the README, *Upgrading*).
 
 ## Unreleased
 
+No database migration is needed: upgrade from 0.2.0 without
+`migrate netbox_firewall_manager zero`, the data of the plugin is kept.
+
 ### Changed
 
+- NetBox IP addresses, prefixes, devices and virtual machines that are
+  members of a group cannot be deleted, as interfaces since 0.2.0: NetBox
+  lists the group memberships instead (REST API: 409 Conflict). A device or
+  virtual machine whose IP address is a member is protected too. Before,
+  they left their groups silently, and a deny rule with the group would
+  have let the deleted addresses through.
 - Group pages always have the row *Duplicates*: *None*, or the orange row
   with the duplicated values as before.
 - The column *Duplicates* of the group list marks groups with duplicates in

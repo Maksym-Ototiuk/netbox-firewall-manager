@@ -3,6 +3,7 @@ from django.test import override_settings
 from django.urls import reverse
 
 from dcim.models import Interface
+from ipam.models import IPAddress, Prefix
 from netbox.choices import CSVDelimiterChoices, ImportFormatChoices
 from utilities.testing import (
     ViewTestCases,
@@ -304,6 +305,34 @@ class FirewallGroupViewTestCase(ModelViewTestCase, ViewTestCases.PrimaryObjectVi
                 self.assertContains(response, 'dependent objects were found')
                 self.assertContains(response, 'Uplinks')
         self.assertTrue(Interface.objects.filter(pk=eth0.pk).exists())
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=['*'])
+    def test_netbox_member_deletion_refused(self):
+        self.add_permissions(
+            'ipam.delete_ipaddress', 'ipam.delete_prefix', 'dcim.delete_device',
+            'virtualization.delete_virtualmachine',
+        )
+        device = create_test_device('Device 1')
+        eth0 = Interface.objects.create(device=device, name='eth0', type='1000base-t')
+        ip = IPAddress.objects.create(address='192.0.2.1/24', assigned_object=eth0)
+        prefix = Prefix.objects.create(prefix='10.0.0.0/8')
+        machine = create_test_virtualmachine('VM 1')
+        group = make_group('Servers')
+        add_member(group, ip_address=ip)
+        add_member(group, prefix=prefix)
+        add_member(group, virtual_machine=machine)
+        for url in (reverse('ipam:ipaddress_delete', kwargs={'pk': ip.pk}),
+                    reverse('ipam:prefix_delete', kwargs={'pk': prefix.pk}),
+                    # The device would delete its IP address with it
+                    reverse('dcim:device_delete', kwargs={'pk': device.pk}),
+                    reverse('virtualization:virtualmachine_delete', kwargs={'pk': machine.pk})):
+            with self.subTest(url):
+                response = self.client.post(url, {'confirm': True}, follow=True)
+                # NetBox lists the group memberships that keep the object
+                self.assertContains(response, 'dependent objects were found')
+                self.assertContains(response, 'Servers')
+        self.assertEqual(group.members.count(), 3)
+        self.assertTrue(IPAddress.objects.filter(pk=ip.pk).exists())
 
     # Related objects offered in the forms are limited to those the user may view
     @override_settings(EXEMPT_VIEW_PERMISSIONS=['*'])

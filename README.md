@@ -156,12 +156,16 @@ Go to *Firewall Manager (beta) → Groups* and click *Add*. A group has a type:
   can hold, for example, the uplinks of several servers. Renaming or moving
   an interface recalculates the group.
 
-A NetBox interface or VM interface that is a member of a group (address or
-interface group) cannot be deleted, and neither can its device or virtual
-machine: NetBox refuses with the list of the group memberships that depend
-on it (in the REST API: 409 Conflict). Remove the interface from the groups
-first. Other NetBox members (IP addresses, prefixes, devices, virtual
-machines) leave their groups when they are deleted.
+NetBox objects that are members of a group cannot be deleted: IP addresses,
+prefixes, interfaces, VM interfaces, devices and virtual machines. NetBox
+refuses with the list of the group memberships that depend on the object
+(in the REST API: 409 Conflict); remove it from the groups first. A device
+or virtual machine cannot be deleted either while one of its interfaces, or
+an IP address of its interfaces, is a member: NetBox would delete them with
+it. So a group never shrinks silently when NetBox objects are deleted.
+What a member passes on can still change: an IP address deleted from a
+member interface, or a new primary IP of a member device, changes the group,
+which is recalculated.
 
 Groups can be nested, but not in a loop: the form explains which groups
 already contain each other. The type of a group cannot be changed while the
@@ -272,8 +276,8 @@ is compliant.
 - Members of groups cannot be imported from CSV yet; import creates groups
   with their own fields only.
 - Objects and groups that are members of a group cannot be deleted; remove
-  them from the group first. The same holds for NetBox interfaces and VM
-  interfaces, with their devices and virtual machines.
+  them from the group first. The same holds for NetBox IP addresses,
+  prefixes, interfaces, VM interfaces, devices and virtual machines.
 - Interface names are not checked against the rules of the device (for
   Linux: up to 15 characters, without spaces, `/` or `:`); wildcards
   (`veth*`) are not supported.
@@ -342,9 +346,10 @@ sudo systemctl restart netbox netbox-rq
 ## Upgrading (before 1.0)
 
 Until version 1.0 the initial migration is rewritten instead of adding new
-migrations. **The plugin data is deleted on every upgrade.** Before you
-install a new version, remove the plugin tables with the version that is
-installed:
+migrations. When a version changes the database schema, its entry in the
+[CHANGELOG](CHANGELOG.md) says so, and **the plugin data is deleted on that
+upgrade**. Before you install such a version, remove the plugin tables with
+the version that is installed:
 
 ```shell
 cd /opt/netbox/netbox
@@ -352,7 +357,8 @@ python3 manage.py migrate netbox_firewall_manager zero
 ```
 
 Then install the new version, apply the migrations and restart NetBox as
-described in [Installation](#installation).
+described in [Installation](#installation). A version without such a note
+is installed over the previous one, and the data is kept.
 
 ## Settings
 

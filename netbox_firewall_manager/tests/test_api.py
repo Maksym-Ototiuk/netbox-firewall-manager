@@ -3,6 +3,7 @@ from django.urls import reverse
 from rest_framework import status
 
 from dcim.models import Interface
+from ipam.models import IPAddress, Prefix
 from utilities.testing import (
     APIViewTestCases,
     create_test_device,
@@ -185,6 +186,19 @@ class FirewallGroupMemberAPITestCase(APITestCase, APIViewTestCases.APIViewTestCa
             self._get_list_url(), {'group': group.pk, 'device': device.pk}, format='json', **self.header
         )
         self.assertHttpStatus(response, status.HTTP_400_BAD_REQUEST)
+
+    def test_netbox_member_deletion_refused(self):
+        self.add_permissions('ipam.delete_ipaddress', 'ipam.delete_prefix')
+        ip = IPAddress.objects.create(address='192.0.2.1/24')
+        prefix = Prefix.objects.create(prefix='10.0.0.0/8')
+        group = make_group('Addresses')
+        add_member(group, ip_address=ip)
+        add_member(group, prefix=prefix)
+        for url in (reverse('ipam-api:ipaddress-detail', kwargs={'pk': ip.pk}),
+                    reverse('ipam-api:prefix-detail', kwargs={'pk': prefix.pk})):
+            with self.subTest(url):
+                self.assertHttpStatus(self.client.delete(url, **self.header), status.HTTP_409_CONFLICT)
+        self.assertEqual(group.members.count(), 2)
 
     def test_netbox_interface_deletion_refused(self):
         self.add_permissions('virtualization.delete_virtualmachine')

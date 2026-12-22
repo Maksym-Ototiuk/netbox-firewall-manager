@@ -225,11 +225,14 @@ class SignalTestCase(TestCase):
         self.assertEqual(FirewallGroup.objects.get(pk=group.pk).content_hash, empty_hash)
 
     def test_ip_address_deleted(self):
-        ip = IPAddress.objects.create(address='192.0.2.1/24')
+        # The IP address is not a member itself (members are protected): its interface is
+        device = create_test_device('Device 1')
+        interface = Interface.objects.create(device=device, name='eth0', type='1000base-t')
+        ip = IPAddress.objects.create(address='192.0.2.1/24', assigned_object=interface)
         with self.captureOnCommitCallbacks(execute=True):
             group = make_group('Group')
             add_member(group, member_object=make_address('Host', netaddr.IPNetwork('192.0.2.1/32')))
-            add_member(group, ip_address=ip)
+            add_member(group, interface=interface)
         self.assertTrue(FirewallGroup.objects.get(pk=group.pk).has_duplicates)
 
         with self.captureOnCommitCallbacks(execute=True):

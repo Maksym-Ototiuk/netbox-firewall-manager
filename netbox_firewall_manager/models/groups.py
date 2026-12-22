@@ -233,6 +233,12 @@ class FirewallGroupMember(ChangeLoggedModel):
 
     Members of address groups can be excluded: the group then stands for all
     addresses of the included members except those of the excluded ones.
+
+    NetBox members are protected, as the objects and groups of the plugin:
+    NetBox does not delete an IP address, prefix, interface, device or
+    virtual machine while it is a member of a group (it lists the
+    memberships instead; the REST API answers 409). A group never shrinks
+    silently, which would widen what a deny rule lets through.
     """
 
     group = models.ForeignKey(
@@ -264,7 +270,7 @@ class FirewallGroupMember(ChangeLoggedModel):
     )
     ip_address = models.ForeignKey(
         to='ipam.IPAddress',
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name='+',
         blank=True,
         null=True,
@@ -272,14 +278,14 @@ class FirewallGroupMember(ChangeLoggedModel):
     )
     prefix = models.ForeignKey(
         to='ipam.Prefix',
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name='+',
         blank=True,
         null=True,
         verbose_name=_('prefix'),
     )
-    # Interfaces are protected: NetBox does not delete an interface (or its
-    # device or virtual machine) while it is a member of a group
+    # Deleting a device or virtual machine deletes its interfaces and their IP
+    # addresses: it is refused too while any of them is a member of a group
     interface = models.ForeignKey(
         to='dcim.Interface',
         on_delete=models.PROTECT,
@@ -290,7 +296,7 @@ class FirewallGroupMember(ChangeLoggedModel):
     )
     device = models.ForeignKey(
         to='dcim.Device',
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name='+',
         blank=True,
         null=True,
@@ -298,7 +304,7 @@ class FirewallGroupMember(ChangeLoggedModel):
     )
     virtual_machine = models.ForeignKey(
         to='virtualization.VirtualMachine',
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name='+',
         blank=True,
         null=True,
