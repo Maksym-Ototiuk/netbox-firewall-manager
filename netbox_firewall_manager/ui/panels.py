@@ -5,13 +5,21 @@ from django.utils.translation import ngettext
 from netbox.ui import attrs, panels
 from netbox.ui.actions import AddObject, LinkAction
 
-from ..choices import GroupTypeChoices, ObjectTypeChoices, RuleFlagChoices
+from ..choices import (
+    GroupTypeChoices,
+    NatTypeChoices,
+    ObjectTypeChoices,
+    RuleFlagChoices,
+    TechnologyChoices,
+)
 from ..compliance import compliance_rows, policy_compliance_rows
 from ..models import (
     FirewallGroup,
     FirewallObject,
     FirewallPolicyAssignment,
     FirewallRule,
+    NatPolicyAssignment,
+    NatRule,
     get_access_method,
 )
 
@@ -26,12 +34,16 @@ __all__ = (
     'FirewallRulePanel',
     'GroupMembersPanel',
     'GroupSummaryPanel',
+    'NatPolicyAssignmentsPanel',
+    'NatPolicyRulesPanel',
+    'NatRulePanel',
     'PolicyAssignmentsPanel',
     'PolicyCompliancePanel',
     'PolicyRulesPanel',
     'PolicyWarningsPanel',
     'RuleValuesPanel',
     'TargetAccessPanel',
+    'TargetNatPoliciesPanel',
     'TargetPoliciesPanel',
     'UsagePanel',
     'object_usage',
@@ -160,8 +172,8 @@ class FirewallObjectPanel(TypedAttributesPanel):
             })
         if not context.get('is_used', True):
             notices.append(_not_used_notice(_(
-                'This object is not a member of any group, no target uses it as its address, no rule uses it '
-                'and no policy is assigned to it.'
+                'This object is not a member of any group, no target uses it as its address, no rule or NAT '
+                'rule uses it and no policy or NAT policy is assigned to it.'
             )))
         return notices
 
@@ -240,9 +252,27 @@ class FirewallGroupPanel(TypedAttributesPanel):
                 ),
                 'url': context.get('pending_policies_url'),
             })
+        pending_nat = context.get('pending_nat_policies', 0)
+        if pending_nat:
+            notices.append({
+                'level': 'warning',
+                'icon': 'mdi-timer-sand',
+                'label': _('NAT policies'),
+                'text': ngettext(
+                    '{count} NAT policy waits for recalculation',
+                    '{count} NAT policies wait for recalculation',
+                    pending_nat,
+                ).format(count=pending_nat),
+                'tooltip': _(
+                    'NAT policies that use this group (in their rules or assignments, also through other groups) '
+                    'and changed since their last recalculation. Click to list them.'
+                ),
+                'url': context.get('pending_nat_policies_url'),
+            })
         if not context.get('is_used', True):
             notices.append(_not_used_notice(_(
-                'This group is not a member of any other group, no rule uses it and no policy is assigned to it.'
+                'This group is not a member of any other group, no rule or NAT rule uses it and no policy or NAT '
+                'policy is assigned to it.'
             )))
         return notices
 
@@ -326,35 +356,70 @@ class UsagePanel(panels.ObjectPanel):
         ctx['usage_targets'] = context.get('usage_targets') or []
         ctx['usage_rules'] = context.get('usage_rules') or []
         ctx['usage_assignments'] = context.get('usage_assignments') or []
+        ctx['usage_nat_rules'] = context.get('usage_nat_rules') or []
+        ctx['usage_nat_translations'] = context.get('usage_nat_translations') or []
+        ctx['usage_nat_assignments'] = context.get('usage_nat_assignments') or []
+        ctx['is_listed'] = any(ctx[name] for name in USAGE_LISTS)
         return ctx
+
+
+# The lists of UsagePanel
+USAGE_LISTS = (
+    'usage_groups',
+    'usage_targets',
+    'usage_rules',
+    'usage_assignments',
+    'usage_nat_rules',
+    'usage_nat_translations',
+    'usage_nat_assignments',
+)
+
+
+def _usage_querysets(obj):
+    """
+    {usage list: queryset} of what uses an object or group.
+    """
+    if isinstance(obj, FirewallObject):
+        return {
+            'usage_groups': FirewallGroup.objects.filter(members__member_object=obj),
+            'usage_targets': FirewallObject.objects.filter(address_object=obj),
+            'usage_rules': FirewallRule.objects.filter(values__member_object=obj),
+            'usage_assignments': FirewallPolicyAssignment.objects.filter(target=obj),
+            'usage_nat_rules': NatRule.objects.filter(values__member_object=obj),
+            'usage_nat_translations': NatRule.objects.filter(translated_address=obj),
+            'usage_nat_assignments': NatPolicyAssignment.objects.filter(target=obj),
+        }
+    return {
+        'usage_groups': FirewallGroup.objects.filter(members__member_group=obj),
+        'usage_targets': FirewallObject.objects.none(),
+        'usage_rules': FirewallRule.objects.filter(values__member_group=obj),
+        'usage_assignments': FirewallPolicyAssignment.objects.filter(target_group=obj),
+        'usage_nat_rules': NatRule.objects.filter(values__member_group=obj),
+        'usage_nat_translations': NatRule.objects.none(),
+        'usage_nat_assignments': NatPolicyAssignment.objects.filter(target_group=obj),
+    }
 
 
 def object_usage(request, obj):
     """
     Context for UsagePanel and the "not used" notices: the groups that hold
     the object or group, the targets that use it as their address, the rules
-    that use it and the policy assignments to it. The lists contain only
-    what the user may view; is_used considers all of them.
+    and NAT rules that use it (as a value, or as the translated address) and
+    the assignments of policies and NAT policies to it. The lists contain
+    only what the user may view; is_used considers all of them.
     """
-    if isinstance(obj, FirewallObject):
-        groups = FirewallGroup.objects.filter(members__member_object=obj)
-        targets = FirewallObject.objects.filter(address_object=obj)
-        rules = FirewallRule.objects.filter(values__member_object=obj)
-        assignments = FirewallPolicyAssignment.objects.filter(target=obj)
-    else:
-        groups = FirewallGroup.objects.filter(members__member_group=obj)
-        targets = FirewallObject.objects.none()
-        rules = FirewallRule.objects.filter(values__member_group=obj)
-        assignments = FirewallPolicyAssignment.objects.filter(target_group=obj)
-    return {
-        'is_used': groups.exists() or targets.exists() or rules.exists() or assignments.exists(),
-        'usage_groups': list(groups.restrict(request.user, 'view').distinct()),
-        'usage_targets': list(targets.restrict(request.user, 'view')),
-        'usage_rules': list(rules.restrict(request.user, 'view').select_related('policy').distinct()),
-        'usage_assignments': list(
-            assignments.restrict(request.user, 'view').select_related('policy').order_by('policy__name')
-        ),
-    }
+    querysets = _usage_querysets(obj)
+    context = {'is_used': any(queryset.exists() for queryset in querysets.values())}
+    for name, queryset in querysets.items():
+        queryset = queryset.restrict(request.user, 'view')
+        if name in ('usage_rules', 'usage_nat_rules', 'usage_nat_translations'):
+            queryset = queryset.select_related('policy').distinct()
+        elif name in ('usage_assignments', 'usage_nat_assignments'):
+            queryset = queryset.select_related('policy').order_by('policy__name')
+        elif name == 'usage_groups':
+            queryset = queryset.distinct()
+        context[name] = list(queryset)
+    return context
 
 
 #
@@ -586,7 +651,24 @@ class PolicyAssignmentsPanel(panels.ObjectPanel):
         ctx['title'] = self.title
         ctx['assignments'] = context.get('assignments') or []
         ctx['policy_targets'] = context.get('policy_targets') or []
+        policy = ctx['object']
+        meta = policy.assignments.model._meta
+        user = getattr(ctx['request'], 'user', None)
+        ctx['assignment_view'] = f'plugins:{meta.app_label}:{meta.model_name}'
+        ctx['can_change_assignment'] = bool(user and user.has_perm(f'{meta.app_label}.change_{meta.model_name}'))
+        ctx['can_delete_assignment'] = bool(user and user.has_perm(f'{meta.app_label}.delete_{meta.model_name}'))
+        ctx['is_nat'] = getattr(policy, 'is_nat', False)
         return ctx
+
+
+class NatPolicyAssignmentsPanel(PolicyAssignmentsPanel):
+    actions = (
+        AddObject(
+            'netbox_firewall_manager.natpolicyassignment',
+            url_params={'policy': lambda context: context['object'].pk},
+            label=_('Assign'),
+        ),
+    )
 
 
 class PolicyRulesPanel(panels.ObjectPanel):
@@ -612,6 +694,22 @@ class PolicyRulesPanel(panels.ObjectPanel):
         return ctx
 
 
+class NatPolicyRulesPanel(PolicyRulesPanel):
+    """
+    The NAT rules of a NAT policy in order, highlighted as the rules of a
+    filter policy.
+    """
+
+    template_name = 'netbox_firewall_manager/panels/nat_policy_rules.html'
+    actions = (
+        AddObject(
+            'netbox_firewall_manager.natrule',
+            url_params={'policy': lambda context: context['object'].pk},
+            label=_('Add rule'),
+        ),
+    )
+
+
 class PolicyWarningsPanel(panels.ObjectPanel):
     """
     Warnings about rules on targets: NetBox interfaces of other devices,
@@ -627,6 +725,10 @@ class PolicyWarningsPanel(panels.ObjectPanel):
         ctx['warnings'] = context.get('warnings') or []
         ctx['hidden_warnings'] = context.get('hidden_warnings') or []
         ctx['skipped_targets'] = context.get('skipped_targets') or []
+        policy = ctx['object']
+        meta = policy.rules.model._meta
+        ctx['rule_view'] = f'plugins:{meta.app_label}:{meta.model_name}'
+        ctx['is_nat'] = getattr(policy, 'is_nat', False)
         return ctx
 
     def should_render(self, context):
@@ -695,6 +797,41 @@ class FirewallRulePanel(TypedAttributesPanel):
         return notices
 
 
+class TranslationAttr(attrs.ObjectAttribute):
+    """
+    The translation of a NAT rule, linked to the translated address.
+    """
+
+    template_name = 'netbox_firewall_manager/attrs/translation.html'
+
+    def get_value(self, obj):
+        return {'text': obj.get_translation_display(), 'object': obj.translated}
+
+
+class IPVersionAttr(attrs.TextAttr):
+    """
+    The IP versions of a rule: IPv4, IPv6 or both.
+    """
+
+    def get_value(self, obj):
+        return ', '.join(label for label, enabled in (('IPv4', obj.ipv4), ('IPv6', obj.ipv6)) if enabled)
+
+
+class NatRulePanel(FirewallRulePanel):
+    policy = attrs.RelatedObjectAttr('policy', linkify=True, label=_('NAT policy'))
+    type = attrs.ChoiceAttr('type', label=_('Type'))
+    translation = TranslationAttr('translated_address', label=_('Translation'))
+    translated_port = attrs.NumericAttr('translated_port', label=_('Translated port'))
+    allow_forward = attrs.BooleanAttr('allow_forward', label=_('Allow forwarding'))
+    ip_version = IPVersionAttr('ipv4', label=_('IP version'))
+
+    def get_attr_names(self, obj, context):
+        names = ['policy', 'position', 'name', 'description', 'enabled', 'type', 'translation']
+        if obj.type == NatTypeChoices.TYPE_DNAT:
+            names.append('allow_forward')
+        return (*names, 'log', 'ip_version', 'flags')
+
+
 class RuleValuesPanel(panels.ObjectPanel):
     """
     The fields of a rule with their values and what they resolve to.
@@ -735,3 +872,32 @@ class TargetPoliciesPanel(panels.ObjectPanel):
     def should_render(self, context):
         obj = context.get('object')
         return obj is not None and obj.type == ObjectTypeChoices.TYPE_TARGET
+
+
+class TargetNatPoliciesPanel(TargetPoliciesPanel):
+    """
+    On the page of a target: the NAT policies installed on it, in order.
+    Shown for nftables targets, and for others that get NAT policies (which
+    are skipped).
+    """
+
+    title = _('NAT policies')
+    actions = (
+        AddObject(
+            'netbox_firewall_manager.natpolicyassignment',
+            url_params={'target': lambda context: context['object'].pk},
+            label=_('Assign'),
+        ),
+    )
+
+    def get_context(self, context):
+        ctx = super().get_context(context)
+        ctx['policy_stack'] = context.get('nat_policy_stack') or []
+        ctx['is_nat'] = True
+        return ctx
+
+    def should_render(self, context):
+        obj = context.get('object')
+        return super().should_render(context) and (
+            obj.technology == TechnologyChoices.TECHNOLOGY_NFTABLES or bool(context['policy_stack'])
+        )

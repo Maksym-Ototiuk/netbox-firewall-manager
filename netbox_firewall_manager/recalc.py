@@ -1,7 +1,7 @@
 """
 Recalculation of the calculated fields of groups (compliance, duplicates,
-content hash) and of policies and their rules (compliance, flags, content
-hash).
+content hash) and of policies, NAT policies and their rules (compliance,
+flags, content hash).
 
 Changes schedule the affected groups and policies. After the database
 transaction is committed, the groups and all groups that contain them
@@ -23,11 +23,15 @@ from django.utils import timezone
 
 __all__ = (
     'groups_with_member',
+    'nat_policies_translating',
+    'nat_policies_with_value',
     'policies_with_value',
     'recalculate_groups',
+    'recalculate_nat_policies',
     'recalculate_policies',
     'recalculate_policy_revision',
     'schedule_groups',
+    'schedule_nat_policies',
     'schedule_objects',
     'schedule_policies',
     'with_parent_groups',
@@ -68,6 +72,26 @@ def policies_with_value(**filters):
     )
 
 
+def nat_policies_with_value(**filters):
+    """
+    IDs of the NAT policies that have a rule with a value matching
+    `filters`.
+    """
+    from .models import NatRuleValue
+
+    return set(NatRuleValue.objects.filter(**filters).values_list('rule__policy_id', flat=True))
+
+
+def nat_policies_translating(**filters):
+    """
+    IDs of the NAT policies with a rule whose translation matches `filters`,
+    for example nat_policies_translating(translated_ip_address_id=5).
+    """
+    from .models import NatRule
+
+    return set(NatRule.objects.filter(**filters).values_list('policy_id', flat=True))
+
+
 def _register():
     # Every call registers a callback; the first one that runs processes
     # everything pending and the others find nothing left to do. (A callback
@@ -100,31 +124,55 @@ def schedule_policies(policy_ids):
     _register()
 
 
+def schedule_nat_policies(policy_ids):
+    """
+    Recalculate the given NAT policies after the current transaction is
+    committed.
+    """
+    policy_ids = {pk for pk in policy_ids if pk is not None}
+    if not policy_ids:
+        return
+    _pending_ids('nat_policies').update(policy_ids)
+    _register()
+
+
 def schedule_objects(object_ids):
     """
     The values of the given objects changed: recalculate the groups that
-    contain them and the policies whose rules use them after the current
-    transaction is committed.
+    contain them and the policies and NAT policies whose rules use them
+    after the current transaction is committed.
     """
     object_ids = {pk for pk in object_ids if pk is not None}
     if not object_ids:
         return
     schedule_groups(groups_with_member(member_object_id__in=object_ids))
     schedule_policies(policies_with_value(member_object_id__in=object_ids))
+    schedule_nat_policies(
+        nat_policies_with_value(member_object_id__in=object_ids)
+        | nat_policies_translating(translated_address_id__in=object_ids)
+    )
 
 
 def _flush():
     group_ids = _pending_ids('groups')
     policy_ids = _pending_ids('policies')
-    if not group_ids and not policy_ids:
+    nat_policy_ids = _pending_ids('nat_policies')
+    if not group_ids and not policy_ids and not nat_policy_ids:
         return
     groups = set(group_ids)
     group_ids.clear()
     changed = recalculate_groups(groups) if groups else set()
-    policies = set(policy_ids) | policies_with_value(member_group_id__in=changed)
+    policies = set(policy_ids)
+    nat_policies = set(nat_policy_ids)
+    if changed:
+        policies |= policies_with_value(member_group_id__in=changed)
+        nat_policies |= nat_policies_with_value(member_group_id__in=changed)
     policy_ids.clear()
+    nat_policy_ids.clear()
     if policies:
         recalculate_policies(policies)
+    if nat_policies:
+        recalculate_nat_policies(nat_policies)
 
 
 def with_parent_groups(group_ids):
@@ -178,44 +226,62 @@ def recalculate_groups(group_ids, include_parents=True):
     return changed_content
 
 
-def recalculate_policies(policy_ids):
-    """
-    Recalculate the calculated fields of the given policies and of their
-    rules. Return the number of policies recalculated.
-    """
-    from .models import FirewallPolicy, FirewallRule
+def _recalculate(policy_model, rule_model, policy_ids):
     from .rules import calculate_policy, rule_queryset, rule_values
 
     memo = {}
     count = 0
-    for policy in FirewallPolicy.objects.filter(pk__in=policy_ids):
+    for policy in policy_model.objects.filter(pk__in=policy_ids):
         rules = list(rule_queryset(policy.rules.all()))
         results, values = calculate_policy(policy, rules, memo)
         for result in results:
             rule = result.rule
             changed = {k: v for k, v in rule_values(result).items() if getattr(rule, k) != v}
             if changed:
-                FirewallRule.objects.filter(pk=rule.pk).update(**changed)
+                rule_model.objects.filter(pk=rule.pk).update(**changed)
         changed = {k: v for k, v in values.items() if getattr(policy, k) != v}
         if changed:
-            FirewallPolicy.objects.filter(pk=policy.pk).update(**changed)
+            policy_model.objects.filter(pk=policy.pk).update(**changed)
         count += 1
-    logger.debug('Recalculated %d policies', count)
+    logger.debug('Recalculated %d %s', count, policy_model._meta.verbose_name_plural)
     return count
+
+
+def recalculate_policies(policy_ids):
+    """
+    Recalculate the calculated fields of the given policies and of their
+    rules. Return the number of policies recalculated.
+    """
+    from .models import FirewallPolicy, FirewallRule
+
+    return _recalculate(FirewallPolicy, FirewallRule, policy_ids)
+
+
+def recalculate_nat_policies(policy_ids):
+    """
+    Recalculate the calculated fields of the given NAT policies and of their
+    rules. Return the number of NAT policies recalculated.
+    """
+    from .models import NatPolicy, NatRule
+
+    return _recalculate(NatPolicy, NatRule, policy_ids)
 
 
 def recalculate_policy_revision(policy):
     """
-    "Recalculate now": recalculate the policy and take its content hash as
-    its revision. (Rendering the variables of the firewall roles is
-    planned.) Returns the policy, reloaded.
+    "Recalculate now" for a policy or a NAT policy: recalculate it and take
+    its content hash as its revision. (Rendering the variables of the
+    firewall roles is planned.) Returns the policy, reloaded.
     """
-    from .models import FirewallPolicy
+    from .models import NatPolicy
 
-    recalculate_policies([policy.pk])
+    if isinstance(policy, NatPolicy):
+        recalculate_nat_policies([policy.pk])
+    else:
+        recalculate_policies([policy.pk])
     policy.refresh_from_db()
     now = timezone.now()
-    FirewallPolicy.objects.filter(pk=policy.pk).update(revision_hash=policy.content_hash, recalculated=now)
+    type(policy).objects.filter(pk=policy.pk).update(revision_hash=policy.content_hash, recalculated=now)
     policy.revision_hash = policy.content_hash
     policy.recalculated = now
     return policy

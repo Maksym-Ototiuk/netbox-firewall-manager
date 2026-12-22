@@ -6,6 +6,7 @@ __all__ = (
     'AccessMethodTypeChoices',
     'AddressTypeChoices',
     'GroupTypeChoices',
+    'NatTypeChoices',
     'ObjectTypeChoices',
     'PORT_SERVICE_TYPES',
     'PrivilegeEscalationChoices',
@@ -219,4 +220,24 @@ class RuleFlagChoices(ChoiceSet):
         (FLAG_NETBOX_INTERFACE, _('NetBox interface'), 'green'),
         (FLAG_EMPTY, _('Empty field'), 'red'),
         (FLAG_FILTERED, _('No addresses after the IPv4/IPv6 filter'), 'red'),
+    ]
+
+
+class NatTypeChoices(ChoiceSet):
+    """
+    The kinds of NAT rules, as in ansible-role-nft: masquerade and SNAT
+    change the source of packets that leave (postrouting), DNAT and redirect
+    the destination of packets that arrive (prerouting).
+    """
+
+    TYPE_MASQUERADE = 'masquerade'
+    TYPE_SNAT = 'snat'
+    TYPE_DNAT = 'dnat'
+    TYPE_REDIRECT = 'redirect'
+
+    CHOICES = [
+        (TYPE_MASQUERADE, _('Masquerade'), 'purple'),
+        (TYPE_SNAT, _('SNAT'), 'blue'),
+        (TYPE_DNAT, _('DNAT'), 'orange'),
+        (TYPE_REDIRECT, _('Redirect'), 'teal'),
     ]

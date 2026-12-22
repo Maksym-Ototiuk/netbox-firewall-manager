@@ -18,6 +18,7 @@ from .choices import (
     AccessMethodTypeChoices,
     AddressTypeChoices,
     GroupTypeChoices,
+    NatTypeChoices,
     ObjectTypeChoices,
     RuleActionChoices,
     RuleDirectionChoices,
@@ -36,6 +37,10 @@ from .models import (
     FirewallRole,
     FirewallRule,
     FirewallRuleValue,
+    NatPolicy,
+    NatPolicyAssignment,
+    NatRule,
+    NatRuleValue,
 )
 
 __all__ = (
@@ -48,6 +53,10 @@ __all__ = (
     'FirewallRoleFilterSet',
     'FirewallRuleFilterSet',
     'FirewallRuleValueFilterSet',
+    'NatPolicyAssignmentFilterSet',
+    'NatPolicyFilterSet',
+    'NatRuleFilterSet',
+    'NatRuleValueFilterSet',
 )
 
 
@@ -75,7 +84,8 @@ def _groups_containing_objects(objects):
 def _used_object():
     """
     Condition on FirewallObject: the object is a member of a group, the
-    address of a target, a value of a rule or a target a policy is assigned
+    address of a target, a value of a rule or of a NAT rule, the translated
+    address of a NAT rule or a target a policy or a NAT policy is assigned
     to.
     """
     return (
@@ -83,18 +93,24 @@ def _used_object():
         | Exists(FirewallObject.objects.filter(address_object=OuterRef('pk')))
         | Exists(FirewallRuleValue.objects.filter(member_object=OuterRef('pk')))
         | Exists(FirewallPolicyAssignment.objects.filter(target=OuterRef('pk')))
+        | Exists(NatRuleValue.objects.filter(member_object=OuterRef('pk')))
+        | Exists(NatRule.objects.filter(translated_address=OuterRef('pk')))
+        | Exists(NatPolicyAssignment.objects.filter(target=OuterRef('pk')))
     )
 
 
 def _used_group():
     """
     Condition on FirewallGroup: the group is a member of another group, a
-    value of a rule or a target group a policy is assigned to.
+    value of a rule or of a NAT rule or a target group a policy or a NAT
+    policy is assigned to.
     """
     return (
         Exists(FirewallGroupMember.objects.filter(member_group=OuterRef('pk')))
         | Exists(FirewallRuleValue.objects.filter(member_group=OuterRef('pk')))
         | Exists(FirewallPolicyAssignment.objects.filter(target_group=OuterRef('pk')))
+        | Exists(NatRuleValue.objects.filter(member_group=OuterRef('pk')))
+        | Exists(NatPolicyAssignment.objects.filter(target_group=OuterRef('pk')))
     )
 
 
@@ -152,7 +168,7 @@ class FirewallObjectFilterSet(PrimaryModelFilterSet):
     )
     is_used = django_filters.BooleanFilter(
         method='filter_is_used',
-        label=_('Used (member of a group, address of a target, value of a rule or target of a policy)'),
+        label=_('Used (member of a group, address of a target, value or translation of a rule, target of a policy)'),
     )
 
     class Meta:
@@ -617,3 +633,232 @@ class FirewallPolicyAssignmentFilterSet(NetBoxModelFilterSet):
             | Q(target__name__icontains=value)
             | Q(target_group__name__icontains=value)
         )
+
+
+#
+# NAT
+#
+
+
+@register_filterset
+class NatPolicyFilterSet(PrimaryModelFilterSet):
+    role_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallRole.objects.all(),
+        label=_('Role (ID)'),
+    )
+    role = django_filters.ModelMultipleChoiceFilter(
+        field_name='role__slug',
+        queryset=FirewallRole.objects.all(),
+        to_field_name='slug',
+        label=_('Role (slug)'),
+    )
+    pending = django_filters.BooleanFilter(
+        method='filter_pending',
+        label=_('Waits for recalculation'),
+    )
+    is_assigned = django_filters.BooleanFilter(
+        method='filter_is_assigned',
+        label=_('Assigned to a target or a target group'),
+    )
+    flags = django_filters.MultipleChoiceFilter(
+        choices=RuleFlagChoices,
+        method='filter_flags',
+        label=_('Flags (any of them)'),
+    )
+    group_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallGroup.objects.all(),
+        method='filter_group',
+        label=_('Uses group (ID), also through other groups'),
+    )
+    object_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallObject.objects.all(),
+        method='filter_object',
+        label=_('Uses object (ID), also through groups and as the translated address'),
+    )
+    target_id = django_filters.ModelMultipleChoiceFilter(
+        field_name='assignments__target',
+        queryset=FirewallObject.objects.filter(type=ObjectTypeChoices.TYPE_TARGET),
+        label=_('Assigned to target (ID)'),
+    )
+    target_group_id = django_filters.ModelMultipleChoiceFilter(
+        field_name='assignments__target_group',
+        queryset=FirewallGroup.objects.filter(type=GroupTypeChoices.TYPE_TARGET),
+        label=_('Assigned to target group (ID)'),
+    )
+
+    class Meta:
+        model = NatPolicy
+        fields = ('id', 'name', 'description', 'compliant_nftables', 'content_hash', 'revision_hash')
+
+    search = FirewallPolicyFilterSet.search
+    filter_flags = FirewallPolicyFilterSet.filter_flags
+    filter_pending = FirewallPolicyFilterSet.filter_pending
+    filter_group = FirewallPolicyFilterSet.filter_group
+
+    def filter_is_assigned(self, queryset, name, value):
+        if value is None:
+            return queryset
+        assigned = Exists(NatPolicyAssignment.objects.filter(policy=OuterRef('pk')))
+        return queryset.filter(assigned if value else ~assigned)
+
+    def filter_object(self, queryset, name, value):
+        if not value:
+            return queryset
+        group_ids = _groups_containing_objects(value)
+        return queryset.filter(
+            Q(rules__values__member_object__in=value)
+            | Q(rules__values__member_group_id__in=group_ids)
+            | Q(rules__translated_address__in=value)
+            | Q(assignments__target__in=value)
+            | Q(assignments__target_group_id__in=group_ids)
+        ).distinct()
+
+
+@register_filterset
+class NatRuleFilterSet(PrimaryModelFilterSet):
+    policy_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=NatPolicy.objects.all(),
+        label=_('NAT policy (ID)'),
+    )
+    policy = django_filters.ModelMultipleChoiceFilter(
+        field_name='policy__name',
+        queryset=NatPolicy.objects.all(),
+        to_field_name='name',
+        label=_('NAT policy (name)'),
+    )
+    type = django_filters.MultipleChoiceFilter(
+        choices=NatTypeChoices,
+    )
+    translated_address_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallObject.objects.all(),
+        label=_('Translated address (ID)'),
+    )
+    translated_ip_address_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=IPAddress.objects.all(),
+        label=_('Translated NetBox IP address (ID)'),
+    )
+    flags = django_filters.MultipleChoiceFilter(
+        choices=RuleFlagChoices,
+        method='filter_flags',
+        label=_('Flags (any of them)'),
+    )
+    group_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallGroup.objects.all(),
+        method='filter_group',
+        label=_('Uses group (ID), also through other groups'),
+    )
+    object_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallObject.objects.all(),
+        method='filter_object',
+        label=_('Uses object (ID), also through groups and as the translated address'),
+    )
+    interface_id = django_filters.ModelMultipleChoiceFilter(
+        field_name='values__interface',
+        queryset=Interface.objects.all(),
+        distinct=True,
+        label=_('Uses interface (ID)'),
+    )
+    vm_interface_id = django_filters.ModelMultipleChoiceFilter(
+        field_name='values__vm_interface',
+        queryset=VMInterface.objects.all(),
+        distinct=True,
+        label=_('Uses VM interface (ID)'),
+    )
+
+    class Meta:
+        model = NatRule
+        fields = (
+            'id',
+            'name',
+            'description',
+            'position',
+            'enabled',
+            'translated_port',
+            'allow_forward',
+            'log',
+            'ipv4',
+            'ipv6',
+            'source_any',
+            'destination_any',
+            'service_any',
+            'compliant_nftables',
+        )
+
+    search = FirewallRuleFilterSet.search
+    filter_flags = FirewallRuleFilterSet.filter_flags
+    filter_group = FirewallRuleFilterSet.filter_group
+
+    def filter_object(self, queryset, name, value):
+        if not value:
+            return queryset
+        return queryset.filter(
+            Q(values__member_object__in=value)
+            | Q(values__member_group_id__in=_groups_containing_objects(value))
+            | Q(translated_address__in=value)
+        ).distinct()
+
+
+@register_filterset
+class NatRuleValueFilterSet(ChangeLoggedModelFilterSet):
+    rule_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=NatRule.objects.all(),
+        label=_('NAT rule (ID)'),
+    )
+    policy_id = django_filters.ModelMultipleChoiceFilter(
+        field_name='rule__policy',
+        queryset=NatPolicy.objects.all(),
+        label=_('NAT policy (ID)'),
+    )
+    field = django_filters.MultipleChoiceFilter(
+        choices=RuleFieldChoices,
+    )
+    member_object_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallObject.objects.all(),
+        label=_('Object (ID)'),
+    )
+    member_group_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallGroup.objects.all(),
+        label=_('Group (ID)'),
+    )
+    interface_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=Interface.objects.all(),
+        label=_('Interface (ID)'),
+    )
+    vm_interface_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=VMInterface.objects.all(),
+        label=_('VM interface (ID)'),
+    )
+
+    class Meta:
+        model = NatRuleValue
+        fields = ('id',)
+
+    search = FirewallRuleValueFilterSet.search
+
+
+@register_filterset
+class NatPolicyAssignmentFilterSet(NetBoxModelFilterSet):
+    policy_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=NatPolicy.objects.all(),
+        label=_('NAT policy (ID)'),
+    )
+    policy = django_filters.ModelMultipleChoiceFilter(
+        field_name='policy__name',
+        queryset=NatPolicy.objects.all(),
+        to_field_name='name',
+        label=_('NAT policy (name)'),
+    )
+    target_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallObject.objects.filter(type=ObjectTypeChoices.TYPE_TARGET),
+        label=_('Target (ID)'),
+    )
+    target_group_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallGroup.objects.filter(type=GroupTypeChoices.TYPE_TARGET),
+        label=_('Target group (ID)'),
+    )
+
+    class Meta:
+        model = NatPolicyAssignment
+        fields = ('id', 'weight')
+
+    search = FirewallPolicyAssignmentFilterSet.search

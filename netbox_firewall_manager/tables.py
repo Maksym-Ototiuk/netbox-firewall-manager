@@ -20,6 +20,9 @@ from .models import (
     FirewallPolicyAssignment,
     FirewallRole,
     FirewallRule,
+    NatPolicy,
+    NatPolicyAssignment,
+    NatRule,
 )
 
 __all__ = (
@@ -30,6 +33,9 @@ __all__ = (
     'FirewallPolicyTable',
     'FirewallRoleTable',
     'FirewallRuleTable',
+    'NatPolicyAssignmentTable',
+    'NatPolicyTable',
+    'NatRuleTable',
 )
 
 
@@ -71,6 +77,11 @@ class FirewallRoleTable(OrganizationalModelTable):
         url_params={'role_id': 'pk'},
         verbose_name=_('Policies'),
     )
+    nat_policy_count = columns.LinkedCountColumn(
+        viewname='plugins:netbox_firewall_manager:natpolicy_list',
+        url_params={'role_id': 'pk'},
+        verbose_name=_('NAT policies'),
+    )
     tags = columns.TagColumn(
         url_name='plugins:netbox_firewall_manager:firewallrole_list',
     )
@@ -86,6 +97,7 @@ class FirewallRoleTable(OrganizationalModelTable):
             'object_count',
             'group_count',
             'policy_count',
+            'nat_policy_count',
             'description',
             'owner',
             'comments',
@@ -632,3 +644,229 @@ class FirewallPolicyAssignmentTable(NetBoxTable):
         model = FirewallPolicyAssignment
         fields = ('pk', 'id', 'policy', 'target', 'target_group', 'weight', 'tags', 'created', 'last_updated', 'actions')
         default_columns = ('pk', 'policy', 'target', 'target_group', 'weight', 'actions')
+
+
+#
+# NAT
+#
+
+
+class NatPolicyTable(PrimaryModelTable):
+    name = tables.Column(
+        verbose_name=_('Name'),
+        linkify=True,
+    )
+    role = columns.ColoredLabelColumn(
+        verbose_name=_('Role'),
+    )
+    rule_count = columns.LinkedCountColumn(
+        viewname='plugins:netbox_firewall_manager:natrule_list',
+        url_params={'policy_id': 'pk'},
+        verbose_name=_('Rules'),
+    )
+    assignment_count = columns.LinkedCountColumn(
+        viewname='plugins:netbox_firewall_manager:natpolicyassignment_list',
+        url_params={'policy_id': 'pk'},
+        verbose_name=_('Assignments'),
+    )
+    compliant_nftables = columns.BooleanColumn(
+        verbose_name=_('nftables'),
+    )
+    pending = PendingColumn(
+        verbose_name=_('Waits'),
+    )
+    flags = FlagsColumn(
+        verbose_name=_('Flags'),
+    )
+    content_hash = tables.Column(
+        verbose_name=_('Content hash'),
+    )
+    revision_hash = tables.Column(
+        verbose_name=_('Revision hash'),
+    )
+    recalculated = columns.DateTimeColumn(
+        verbose_name=_('Recalculated'),
+        timespec='minutes',
+    )
+    tags = columns.TagColumn(
+        url_name='plugins:netbox_firewall_manager:natpolicy_list',
+    )
+
+    class Meta(PrimaryModelTable.Meta):
+        model = NatPolicy
+        fields = (
+            'pk',
+            'id',
+            'name',
+            'role',
+            'rule_count',
+            'assignment_count',
+            'compliant_nftables',
+            'pending',
+            'flags',
+            'content_hash',
+            'revision_hash',
+            'recalculated',
+            'description',
+            'owner',
+            'comments',
+            'tags',
+            'created',
+            'last_updated',
+            'actions',
+        )
+        default_columns = (
+            'pk',
+            'name',
+            'role',
+            'rule_count',
+            'assignment_count',
+            'compliant_nftables',
+            'pending',
+            'description',
+        )
+
+
+class TranslationColumn(tables.Column):
+    """
+    The translation of a NAT rule, as nftables writes it.
+    """
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault('orderable', False)
+        kwargs.setdefault('empty_values', ())
+        kwargs.setdefault('accessor', 'pk')
+        super().__init__(*args, **kwargs)
+
+    def render(self, record):
+        translated = record.translated
+        if translated is None:
+            return record.get_translation_display()
+        return format_html(
+            '<a href="{}">{}</a>', translated.get_absolute_url(), record.get_translation_display()
+        )
+
+
+class NatRuleTable(PrimaryModelTable):
+    policy = tables.Column(
+        verbose_name=_('NAT policy'),
+        linkify=True,
+    )
+    position = tables.Column(
+        verbose_name=_('Position'),
+    )
+    name = tables.Column(
+        verbose_name=_('Name'),
+        linkify=True,
+        empty_values=(),
+    )
+    enabled = columns.BooleanColumn(
+        verbose_name=_('Enabled'),
+    )
+    type = columns.ChoiceFieldColumn(
+        verbose_name=_('Type'),
+    )
+    source = RuleValuesColumn(
+        RuleFieldChoices.FIELD_SOURCE,
+        verbose_name=_('Source'),
+    )
+    destination = RuleValuesColumn(
+        RuleFieldChoices.FIELD_DESTINATION,
+        verbose_name=_('Destination'),
+    )
+    service = RuleValuesColumn(
+        RuleFieldChoices.FIELD_SERVICE,
+        verbose_name=_('Service'),
+    )
+    in_interface = RuleValuesColumn(
+        RuleFieldChoices.FIELD_IN_INTERFACE,
+        verbose_name=_('Incoming interface'),
+    )
+    out_interface = RuleValuesColumn(
+        RuleFieldChoices.FIELD_OUT_INTERFACE,
+        verbose_name=_('Outgoing interface'),
+    )
+    translation = TranslationColumn(
+        verbose_name=_('Translation'),
+    )
+    allow_forward = columns.BooleanColumn(
+        verbose_name=_('Allow forwarding'),
+    )
+    log = columns.BooleanColumn(
+        verbose_name=_('Log'),
+    )
+    ipv4 = columns.BooleanColumn(
+        verbose_name=_('IPv4'),
+    )
+    ipv6 = columns.BooleanColumn(
+        verbose_name=_('IPv6'),
+    )
+    compliant_nftables = columns.BooleanColumn(
+        verbose_name=_('nftables'),
+    )
+    flags = FlagsColumn(
+        verbose_name=_('Flags'),
+    )
+    tags = columns.TagColumn(
+        url_name='plugins:netbox_firewall_manager:natrule_list',
+    )
+
+    class Meta(PrimaryModelTable.Meta):
+        model = NatRule
+        fields = (
+            'pk',
+            'id',
+            'policy',
+            'position',
+            'name',
+            'enabled',
+            'type',
+            'source',
+            'destination',
+            'service',
+            'in_interface',
+            'out_interface',
+            'translation',
+            'allow_forward',
+            'log',
+            'ipv4',
+            'ipv6',
+            'compliant_nftables',
+            'flags',
+            'description',
+            'owner',
+            'comments',
+            'tags',
+            'created',
+            'last_updated',
+            'actions',
+        )
+        default_columns = (
+            'pk',
+            'policy',
+            'position',
+            'name',
+            'enabled',
+            'type',
+            'source',
+            'destination',
+            'service',
+            'translation',
+            'flags',
+        )
+
+    def render_name(self, record):
+        return record.name or f'#{record.position}'
+
+
+class NatPolicyAssignmentTable(FirewallPolicyAssignmentTable):
+    policy = tables.Column(
+        verbose_name=_('NAT policy'),
+        linkify=True,
+    )
+    tags = columns.TagColumn(
+        url_name='plugins:netbox_firewall_manager:natpolicyassignment_list',
+    )
+
+    class Meta(FirewallPolicyAssignmentTable.Meta):
+        model = NatPolicyAssignment

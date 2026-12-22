@@ -49,6 +49,20 @@ README, *Upgrading*). The data of the plugin is lost.
   `rules/`, `rule-values/`, `policy-assignments/` and GraphQL types for
   policies, rules, rule values and assignments.
 - Roles can be given to policies.
+- NAT policies for nftables targets, in the menu section *NAT Policies*
+  (NAT policies, NAT rules, NAT assignments): masquerade, SNAT, DNAT and
+  redirect rules with the match fields of rules (source, destination,
+  service, the interface of the type), a translated address (a host object
+  or a NetBox IP address) and port. The IP version of SNAT and DNAT follows
+  the translated address. A port translation needs a service of TCP or UDP
+  ports only. DNAT rules allow the forwarded connections they translate
+  (*Allow forwarding*, on by default). NAT policies are assigned to nftables
+  targets and target groups (other targets are skipped), stacked by weight,
+  with content and revision hashes, *Recalculate now*, the warnings of
+  rules, bulk import, export, edit and delete, global search, REST API
+  endpoints `nat-policies/`, `nat-rules/`, `nat-rule-values/`,
+  `nat-policy-assignments/` and GraphQL types. Host objects and NetBox IP
+  addresses used as a translated address cannot be deleted.
 
 ## 0.3.0 (2026-12-22)
 

@@ -7,7 +7,9 @@ from netbox_firewall_manager.models import (
     FirewallPolicy,
     FirewallPolicyAssignment,
     FirewallRule,
-    FirewallRuleValue,
+    NatPolicy,
+    NatPolicyAssignment,
+    NatRule,
 )
 
 
@@ -66,7 +68,7 @@ def make_policy(name, technologies=('nftables',), **kwargs):
     return policy
 
 
-def make_rule(policy, values=(), **kwargs):
+def make_rule(policy, values=(), model=FirewallRule, **kwargs):
     """
     Create a rule with values: (field, member field, member), e.g.
     ('source', 'member_object', host). Fields without values are "any"
@@ -75,7 +77,7 @@ def make_rule(policy, values=(), **kwargs):
     with_values = {field for field, _member_field, _member in values}
     for field in ('source', 'destination', 'service'):
         kwargs.setdefault(f'{field}_any', field not in with_values)
-    rule = FirewallRule(policy=policy, **kwargs)
+    rule = model(policy=policy, **kwargs)
     rule.full_clean()
     rule.save()
     for field, member_field, member in values:
@@ -84,10 +86,34 @@ def make_rule(policy, values=(), **kwargs):
 
 
 def add_value(rule, field, **member):
-    value = FirewallRuleValue(rule=rule, field=field, **member)
+    """
+    Add a value to a rule or NAT rule.
+    """
+    value = rule.values.model(rule=rule, field=field, **member)
     value.full_clean()
     value.save()
     return value
+
+
+def make_nat_policy(name, **kwargs):
+    policy = NatPolicy(name=name, **kwargs)
+    policy.full_clean()
+    policy.save()
+    return policy
+
+
+def make_nat_rule(policy, values=(), **kwargs):
+    """
+    Create a NAT rule with values, as make_rule() (masquerade by default).
+    """
+    return make_rule(policy, values, model=NatRule, **kwargs)
+
+
+def assign_nat(policy, weight=1000, **assigned):
+    assignment = NatPolicyAssignment(policy=policy, weight=weight, **assigned)
+    assignment.full_clean()
+    assignment.save()
+    return assignment
 
 
 def assign(policy, weight=1000, **assigned):

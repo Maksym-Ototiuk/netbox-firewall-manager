@@ -6,9 +6,15 @@
     {% for target in skipped_targets %}
       <li class="list-group-item bg-red-lt">
         <i class="mdi mdi-close-octagon text-danger" aria-hidden="true"></i>
-        {% blocktrans trimmed with target=target technology=target.get_technology_display %}
-          {{ target }} uses {{ technology }}, which is not a firewall of this policy: the policy is not installed on it.
-        {% endblocktrans %}
+        {% if is_nat %}
+          {% blocktrans trimmed with target=target technology=target.get_technology_display %}
+            {{ target }} uses {{ technology }}: NAT policies are installed on nftables targets only.
+          {% endblocktrans %}
+        {% else %}
+          {% blocktrans trimmed with target=target technology=target.get_technology_display %}
+            {{ target }} uses {{ technology }}, which is not a firewall of this policy: the policy is not installed on it.
+          {% endblocktrans %}
+        {% endif %}
       </li>
     {% endfor %}
     {% for warning in warnings %}
@@ -18,7 +24,7 @@
           <a href="{{ warning.rule.get_absolute_url }}">{{ warning.rule.name|default:warning.rule.position }}</a>:
           {{ warning.text }}
         </span>
-        <form method="post" action="{% url 'plugins:netbox_firewall_manager:firewallrule_hide_warning' pk=warning.rule.pk %}" class="text-nowrap">
+        <form method="post" action="{% url rule_view|add:'_hide_warning' pk=warning.rule.pk %}" class="text-nowrap">
           {% csrf_token %}
           <input type="hidden" name="target" value="{{ warning.target.pk }}">
           <input type="hidden" name="key" value="{{ warning.key }}">
@@ -46,7 +52,7 @@
               <a href="{{ warning.rule.get_absolute_url }}">{{ warning.rule.name|default:warning.rule.position }}</a>:
               {{ warning.text }}
             </span>
-            <form method="post" action="{% url 'plugins:netbox_firewall_manager:firewallrule_show_warning' pk=warning.rule.pk %}" class="text-nowrap">
+            <form method="post" action="{% url rule_view|add:'_show_warning' pk=warning.rule.pk %}" class="text-nowrap">
               {% csrf_token %}
               <input type="hidden" name="target" value="{{ warning.target.pk }}">
               <input type="hidden" name="return_url" value="{{ request.path }}">

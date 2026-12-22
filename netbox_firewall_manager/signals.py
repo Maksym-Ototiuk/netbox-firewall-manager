@@ -1,9 +1,10 @@
 """
-Keep the calculated fields of groups and policies up to date when their
-content changes: members of groups or rules are added or removed, objects of
-the plugin are edited, or NetBox objects that groups and rules use change
-(IP addresses of interfaces, primary IPs of devices and virtual machines,
-prefixes, interfaces in interface groups and rules).
+Keep the calculated fields of groups, policies and NAT policies up to date
+when their content changes: members of groups or rules are added or removed,
+objects of the plugin are edited, or NetBox objects that groups and rules
+use change (IP addresses of interfaces, primary IPs of devices and virtual
+machines, prefixes, interfaces in interface groups and rules, translated IP
+addresses of NAT rules).
 """
 
 from django.contrib.contenttypes.models import ContentType
@@ -23,11 +24,17 @@ from .models import (
     FirewallPolicy,
     FirewallRule,
     FirewallRuleValue,
+    NatPolicy,
+    NatRule,
+    NatRuleValue,
 )
 from .recalc import (
     groups_with_member,
+    nat_policies_translating,
+    nat_policies_with_value,
     policies_with_value,
     schedule_groups,
+    schedule_nat_policies,
     schedule_objects,
     schedule_policies,
 )
@@ -88,6 +95,29 @@ def rule_value_changed(sender, instance, **kwargs):
     schedule_policies(FirewallRule.objects.filter(pk=instance.rule_id).values_list('policy_id', flat=True))
 
 
+@receiver(post_save, sender=NatPolicy)
+def nat_policy_saved(sender, instance, **kwargs):
+    if _is_raw(kwargs):
+        return
+    schedule_nat_policies([instance.pk])
+
+
+@receiver(post_save, sender=NatRule)
+@receiver(post_delete, sender=NatRule)
+def nat_rule_changed(sender, instance, **kwargs):
+    if _is_raw(kwargs):
+        return
+    schedule_nat_policies([instance.policy_id])
+
+
+@receiver(post_save, sender=NatRuleValue)
+@receiver(post_delete, sender=NatRuleValue)
+def nat_rule_value_changed(sender, instance, **kwargs):
+    if _is_raw(kwargs):
+        return
+    schedule_nat_policies(NatRule.objects.filter(pk=instance.rule_id).values_list('policy_id', flat=True))
+
+
 #
 # NetBox objects
 #
@@ -144,6 +174,8 @@ def ip_address_saved(sender, instance, **kwargs):
         return
     previous = getattr(instance, '_fwm_previous_assignment', None)
     schedule_groups(_groups_for_ip(instance, previous))
+    # The translated address of NAT rules
+    schedule_nat_policies(nat_policies_translating(translated_ip_address_id=instance.pk))
 
 
 @receiver(pre_delete, sender=IPAddress)
@@ -194,3 +226,4 @@ def interface_saved(sender, instance, created=False, **kwargs):
     field = 'interface_id' if sender is Interface else 'vm_interface_id'
     schedule_groups(groups_with_member(**{field: instance.pk, 'group__type': GroupTypeChoices.TYPE_INTERFACE}))
     schedule_policies(policies_with_value(**{field: instance.pk}))
+    schedule_nat_policies(nat_policies_with_value(**{field: instance.pk}))

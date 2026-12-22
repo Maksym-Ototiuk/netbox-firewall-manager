@@ -6,11 +6,11 @@
     <thead>
       <tr>
         <th scope="col" class="text-end">
-          <span data-bs-toggle="tooltip" title="{% trans "The policies are installed in this order: the rules of the policy with the lowest weight come first." %}">
+          <span data-bs-toggle="tooltip" title="{% if is_nat %}{% trans "The NAT policies are installed in this order: the rules of the policy with the lowest weight come first." %}{% else %}{% trans "The policies are installed in this order: the rules of the policy with the lowest weight come first." %}{% endif %}">
             {% trans "Weight" %} <i class="mdi mdi-help-circle-outline text-muted" aria-hidden="true"></i>
           </span>
         </th>
-        <th scope="col">{% trans "Policy" %}</th>
+        <th scope="col">{% if is_nat %}{% trans "NAT policy" %}{% else %}{% trans "Policy" %}{% endif %}</th>
         <th scope="col">{% trans "Assigned" %}</th>
       </tr>
     </thead>
@@ -21,14 +21,14 @@
           <td>
             <a href="{{ item.policy.get_absolute_url }}">{{ item.policy }}</a>
             {% if not item.supported %}
-              <span class="text-danger" data-bs-toggle="tooltip" title="{% trans "The policy is not written for the firewall of this target: it is not installed." %}"><i class="mdi mdi-alert" aria-hidden="true"></i> {% trans "skipped" %}</span>
+              <span class="text-danger" data-bs-toggle="tooltip" title="{% if is_nat %}{% trans "NAT policies are installed on nftables targets only: it is not installed." %}{% else %}{% trans "The policy is not written for the firewall of this target: it is not installed." %}{% endif %}"><i class="mdi mdi-alert" aria-hidden="true"></i> {% trans "skipped" %}</span>
             {% endif %}
           </td>
           <td>{% if item.via %}{% trans "via" %} <a href="{{ item.via.get_absolute_url }}">{{ item.via }}</a>{% else %}{% trans "directly" %}{% endif %}</td>
         </tr>
       {% empty %}
         <tr>
-          <td colspan="3" class="text-muted">{% trans "No policies: the plugin installs nothing on this target." %}</td>
+          <td colspan="3" class="text-muted">{% if is_nat %}{% trans "No NAT policies." %}{% else %}{% trans "No policies: the plugin installs nothing on this target." %}{% endif %}</td>
         </tr>
       {% endfor %}
     </tbody>

@@ -34,7 +34,9 @@ from .models import (
     FirewallGroupMember,
     FirewallObject,
     FirewallPolicyAssignment,
+    NatRule,
 )
+from .models.nat import PORT_NAT_TYPES
 from .resolve import (
     ALL_FAMILIES,
     _netbox_interface_entry,
@@ -45,6 +47,7 @@ from .resolve import (
 
 __all__ = (
     'FieldResult',
+    'hidden_warning_keys',
     'RuleResult',
     'RuleRow',
     'TargetWarning',
@@ -176,9 +179,7 @@ class RuleResult:
     def hash_content(self):
         rule = self.rule
         return {
-            'direction': rule.direction,
-            'action': rule.action,
-            'log': rule.log,
+            **rule.hash_attributes(),
             'families': sorted(self.families),
             'fields': {
                 name: 'any' if result.any else sorted(value.ref for value in result.values)
@@ -190,8 +191,10 @@ class RuleResult:
 
 def rule_queryset(queryset):
     """
-    Rules with what resolve_rule() needs.
+    Rules (filter or NAT rules) with what resolve_rule() needs.
     """
+    if queryset.model is NatRule:
+        queryset = queryset.select_related('translated_address', 'translated_ip_address')
     return queryset.select_related('policy').prefetch_related(
         'values__member_object',
         'values__member_group',
@@ -214,7 +217,7 @@ def _rule_values(rule):
 
 def resolve_rule(rule, memo=None, values=None):
     """
-    Resolve a FirewallRule. `values` replaces the saved values of the rule:
+    Resolve a FirewallRule or a NatRule. `values` replaces the saved values of the rule:
     a list of (field, member field, member), for a rule being edited.
     memo: shared with resolve_group() between calls.
     """
@@ -222,7 +225,7 @@ def resolve_rule(rule, memo=None, values=None):
         memo = {}
     if values is None:
         values = _rule_values(rule)
-    rule_families = frozenset(f for f, enabled in ((4, rule.ipv4), (6, rule.ipv6)) if enabled)
+    rule_families = rule.ip_families()
 
     result = RuleResult(rule=rule)
     by_field = {}
@@ -239,6 +242,8 @@ def resolve_rule(rule, memo=None, values=None):
         result.fields[name] = _resolve_field(name, by_field.get(name, []), families, memo)
 
     _check(result, rule_families)
+    if getattr(rule, 'is_nat', False):
+        _check_nat(result)
     return result
 
 
@@ -366,6 +371,24 @@ def _check(result, rule_families):
         )
 
 
+def _check_nat(result):
+    """
+    What nftables needs to install a NAT rule. UFW has no NAT.
+    """
+    rule = result.rule
+    reasons = []
+    if rule.translated_port and rule.type in PORT_NAT_TYPES:
+        service = result.fields.get(RuleFieldChoices.FIELD_SERVICE)
+        protocols = service.protocols if service is not None and not service.any else set()
+        if not protocols or not protocols <= {('tcp', None), ('udp', None)}:
+            reasons.append(_('a port translation needs a service of TCP or UDP ports only'))
+    if rule.translates_address and rule.translated_value is None:
+        reasons.append(_('the translated address has no IP address'))
+    if reasons:
+        result.noncompliance[TechnologyChoices.TECHNOLOGY_NFTABLES] = reasons
+    result.noncompliance[TechnologyChoices.TECHNOLOGY_UFW] = [_('NAT')]
+
+
 #
 # Policies
 #
@@ -391,7 +414,7 @@ def calculate_policy(policy, rules=None, memo=None):
 
     values = {
         f'compliant_{technology}': all(result.is_compliant_with(technology) for result in enabled)
-        for technology, _label in TechnologyChoices
+        for technology in policy.COMPLIANCE_TECHNOLOGIES
     }
     flags = set()
     for result in enabled:
@@ -411,7 +434,10 @@ def rule_values(result):
     """
     order = [value for value, _label in RuleFlagChoices]
     return {
-        **{f'compliant_{technology}': compliant for technology, compliant in result.compliance.items()},
+        **{
+            f'compliant_{technology}': result.is_compliant_with(technology)
+            for technology in result.rule.COMPLIANCE_TECHNOLOGIES
+        },
         'flags': sorted(result.flags, key=order.index),
     }
 
@@ -459,19 +485,20 @@ def policy_targets(policy, memo=None):
     )
 
 
-def target_policy_stack(target):
+def target_policy_stack(target, assignment_model=FirewallPolicyAssignment):
     """
     The policies installed on a target, in order: list of (weight, policy,
     via) where via is the target group the assignment comes from (None for
     a direct assignment). A policy assigned more than once keeps the lowest
-    weight.
+    weight. assignment_model: FirewallPolicyAssignment or
+    NatPolicyAssignment.
     """
     from .recalc import with_parent_groups
 
     group_ids = with_parent_groups(
         set(FirewallGroupMember.objects.filter(member_object=target).values_list('group_id', flat=True))
     )
-    assignments = FirewallPolicyAssignment.objects.filter(target=target) | FirewallPolicyAssignment.objects.filter(
+    assignments = assignment_model.objects.filter(target=target) | assignment_model.objects.filter(
         target_group_id__in=group_ids
     )
     stack = {}
@@ -601,13 +628,28 @@ class RuleRow:
         ]
 
 
-def policy_rule_rows(policy, user, rules=None):
+def hidden_warning_keys(user, rule_model, policy=None, rule=None):
     """
-    Context of the policy page: the rule rows, the targets of the policy
-    and the warnings for `user`.
+    {(rule pk, target pk): key} of the warnings `user` hid, for the rules of
+    a policy or for one rule. rule_model: FirewallRule or NatRule.
     """
     from .models import HiddenRuleWarning
 
+    if user is None or not user.is_authenticated:
+        return {}
+    field = rule_model.HIDDEN_WARNING_FIELD
+    filters = {f'{field}__policy': policy} if policy is not None else {field: rule}
+    return {
+        (getattr(item, f'{field}_id'), item.target_id): item.key
+        for item in HiddenRuleWarning.objects.filter(user=user, **filters)
+    }
+
+
+def policy_rule_rows(policy, user, rules=None):
+    """
+    Context of the page of a policy or NAT policy: the rule rows, the
+    targets of the policy and the warnings for `user`.
+    """
     memo = {}
     if rules is None:
         rules = list(rule_queryset(policy.rules.all()))
@@ -618,12 +660,7 @@ def policy_rule_rows(policy, user, rules=None):
         for target, weight, via in policy_targets(policy, memo)
     ]
     installed = [item['target'] for item in target_items if item['supported']]
-    hidden = {}
-    if user is not None and user.is_authenticated:
-        hidden = {
-            (item.rule_id, item.target_id): item.key
-            for item in HiddenRuleWarning.objects.filter(user=user, rule__policy=policy)
-        }
+    hidden = hidden_warning_keys(user, policy.rules.model, policy=policy)
     rows = [RuleRow(result, policy.technologies, installed, hidden) for result in results]
     return {
         'rule_rows': rows,

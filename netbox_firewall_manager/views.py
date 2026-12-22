@@ -36,6 +36,7 @@ from .recalc import recalculate_policy_revision, with_parent_groups
 from .resolve import resolve_group
 from .rules import (
     RuleRow,
+    hidden_warning_keys,
     policy_rule_rows,
     policy_targets,
     resolve_rule,
@@ -53,12 +54,16 @@ from .ui.panels import (
     FirewallRulePanel,
     GroupMembersPanel,
     GroupSummaryPanel,
+    NatPolicyAssignmentsPanel,
+    NatPolicyRulesPanel,
+    NatRulePanel,
     PolicyAssignmentsPanel,
     PolicyCompliancePanel,
     PolicyRulesPanel,
     PolicyWarningsPanel,
     RuleValuesPanel,
     TargetAccessPanel,
+    TargetNatPoliciesPanel,
     TargetPoliciesPanel,
     UsagePanel,
     object_usage,
@@ -79,6 +84,7 @@ def _role_queryset():
         object_count=Count('firewall_objects', distinct=True),
         group_count=Count('firewall_groups', distinct=True),
         policy_count=Count('firewall_policies', distinct=True),
+        nat_policy_count=Count('nat_policies', distinct=True),
     )
 
 
@@ -182,6 +188,7 @@ class FirewallObjectView(generic.ObjectView):
             FirewallObjectPanel(),
             TargetAccessPanel(),
             TargetPoliciesPanel(),
+            TargetNatPoliciesPanel(),
         ],
         right_panels=[
             TagsPanel(),
@@ -202,6 +209,15 @@ class FirewallObjectView(generic.ObjectView):
                     'supported': instance.technology in (policy.technologies or ()),
                 }
                 for weight, policy, via in target_policy_stack(instance)
+            ]
+            context['nat_policy_stack'] = [
+                {
+                    'weight': weight,
+                    'policy': policy,
+                    'via': via,
+                    'supported': instance.technology in policy.technologies,
+                }
+                for weight, policy, via in target_policy_stack(instance, models.NatPolicyAssignment)
             ]
         return context
 
@@ -353,27 +369,29 @@ class FirewallGroupView(generic.ObjectView):
             'resolution': resolve_group(instance),
             **object_usage(request, instance),
             **pending_policies(instance),
+            **pending_policies(instance, models.NatPolicy, prefix='pending_nat_policies'),
         }
 
 
-def pending_policies(group):
+def pending_policies(group, policy_model=models.FirewallPolicy, prefix='pending_policies'):
     """
-    The number of policies that use a group (in rules or assignments, also
-    through other groups) and wait for recalculation, and the link to them.
+    The number of policies (or NAT policies) that use a group (in rules or
+    assignments, also through other groups) and wait for recalculation, and
+    the link to them.
     """
     group_ids = with_parent_groups({group.pk})
     count = (
-        models.FirewallPolicy.objects.filter(
+        policy_model.objects.filter(
             Q(rules__values__member_group_id__in=group_ids) | Q(assignments__target_group_id__in=group_ids)
         )
         .exclude(content_hash=F('revision_hash'))
         .distinct()
         .count()
     )
-    url = reverse('plugins:netbox_firewall_manager:firewallpolicy_list')
+    url = reverse(f'plugins:netbox_firewall_manager:{policy_model._meta.model_name}_list')
     return {
-        'pending_policies': count,
-        'pending_policies_url': f'{url}?{urlencode({"group_id": group.pk, "pending": "true"})}',
+        prefix: count,
+        f'{prefix}_url': f'{url}?{urlencode({"group_id": group.pk, "pending": "true"})}',
     }
 
 
@@ -725,7 +743,7 @@ class FirewallPolicyRecalculateView(generic.ObjectView):
     queryset = models.FirewallPolicy.objects.all()
 
     def get_required_permission(self):
-        return 'netbox_firewall_manager.change_firewallpolicy'
+        return f'netbox_firewall_manager.change_{self.queryset.model._meta.model_name}'
 
     def get(self, request, pk):
         policy = get_object_or_404(self.queryset, pk=pk)
@@ -779,21 +797,25 @@ class FirewallRuleView(generic.ObjectView):
     )
 
     def get_extra_context(self, request, instance):
-        memo = {}
-        rule = rule_queryset(models.FirewallRule.objects.filter(pk=instance.pk)).get()
-        result = resolve_rule(rule, memo)
-        policy = rule.policy
-        supported = set(policy.technologies or ())
-        targets = [target for target, _weight, _via in policy_targets(policy, memo) if target.technology in supported]
-        hidden = {}
-        if request.user.is_authenticated:
-            hidden = {
-                (item.rule_id, item.target_id): item.key
-                for item in models.HiddenRuleWarning.objects.filter(user=request.user, rule=rule)
-            }
-        return {
-            'rule_row': RuleRow(result, policy.technologies, targets, hidden),
-        }
+        return rule_context(request, instance)
+
+
+def rule_context(request, instance):
+    """
+    Context of the page of a rule or NAT rule: its row, as in the rule table
+    of its policy, for the current user.
+    """
+    memo = {}
+    rule_model = type(instance)
+    rule = rule_queryset(rule_model.objects.filter(pk=instance.pk)).get()
+    result = resolve_rule(rule, memo)
+    policy = rule.policy
+    supported = set(policy.technologies or ())
+    targets = [target for target, _weight, _via in policy_targets(policy, memo) if target.technology in supported]
+    hidden = hidden_warning_keys(request.user, rule_model, rule=rule)
+    return {
+        'rule_row': RuleRow(result, policy.technologies, targets, hidden),
+    }
 
 
 @register_model_view(models.FirewallRule, 'add', detail=False)
@@ -831,26 +853,29 @@ class FirewallRuleBulkDeleteView(generic.BulkDeleteView):
 
 class RuleWarningView(LoginRequiredMixin, View):
     """
-    Hide a warning about a rule on a target for the current user, or show it
-    again. Any user who may view the rule decides for themselves.
+    Hide a warning about a rule (or NAT rule) on a target for the current
+    user, or show it again. Any user who may view the rule decides for
+    themselves.
     """
 
+    rule_model = models.FirewallRule
+
     def _get(self, request, pk):
-        rule = get_object_or_404(models.FirewallRule.objects.restrict(request.user, 'view'), pk=pk)
+        rule = get_object_or_404(self.rule_model.objects.restrict(request.user, 'view'), pk=pk)
         target = get_object_or_404(
             models.FirewallObject.objects.filter(type=ObjectTypeChoices.TYPE_TARGET),
             pk=request.POST.get('target'),
         )
-        return rule, target
+        return rule, target, {self.rule_model.HIDDEN_WARNING_FIELD: rule}
 
 
 @register_model_view(models.FirewallRule, 'hide_warning', path='hide-warning')
 class RuleHideWarningView(RuleWarningView):
     def post(self, request, pk):
-        rule, target = self._get(request, pk)
+        rule, target, filters = self._get(request, pk)
         key = (request.POST.get('key') or '')[:64]
         models.HiddenRuleWarning.objects.update_or_create(
-            user=request.user, rule=rule, target=target, defaults={'key': key}
+            user=request.user, target=target, **filters, defaults={'key': key}
         )
         messages.success(request, _('The warning is hidden for you.'))
         return redirect(_return_url(request, rule.policy.get_absolute_url()))
@@ -859,10 +884,11 @@ class RuleHideWarningView(RuleWarningView):
 @register_model_view(models.FirewallRule, 'show_warning', path='show-warning')
 class RuleShowWarningView(RuleWarningView):
     def post(self, request, pk):
-        rule, target = self._get(request, pk)
-        models.HiddenRuleWarning.objects.filter(user=request.user, rule=rule, target=target).delete()
+        rule, target, filters = self._get(request, pk)
+        models.HiddenRuleWarning.objects.filter(user=request.user, target=target, **filters).delete()
         messages.success(request, _('The warning is shown again.'))
         return redirect(_return_url(request, rule.policy.get_absolute_url()))
+
 
 
 #
@@ -914,3 +940,231 @@ class FirewallPolicyAssignmentBulkDeleteView(generic.BulkDeleteView):
     queryset = _assignment_queryset()
     filterset = filtersets.FirewallPolicyAssignmentFilterSet
     table = tables.FirewallPolicyAssignmentTable
+
+
+#
+# NAT policies
+#
+
+
+def _nat_policy_queryset():
+    return models.NatPolicy.objects.select_related('role').annotate(
+        rule_count=Count('rules', distinct=True),
+        assignment_count=Count('assignments', distinct=True),
+    )
+
+
+@register_model_view(models.NatPolicy, 'list', path='', detail=False)
+class NatPolicyListView(generic.ObjectListView):
+    queryset = _nat_policy_queryset()
+    table = tables.NatPolicyTable
+    filterset = filtersets.NatPolicyFilterSet
+    filterset_form = forms.NatPolicyFilterForm
+
+
+@register_model_view(models.NatPolicy)
+class NatPolicyView(generic.ObjectView):
+    queryset = models.NatPolicy.objects.select_related('role')
+    # The page is rendered from the layout below
+    template_name = 'generic/object.html'
+    actions = (RecalculatePolicy, CloneObject, EditObject, DeleteObject)
+    layout = layout.SimpleLayout(
+        left_panels=[
+            FirewallPolicyPanel(),
+            PolicyCompliancePanel(),
+        ],
+        right_panels=[
+            NatPolicyAssignmentsPanel(),
+            PolicyWarningsPanel(),
+            TagsPanel(),
+            CommentsPanel(),
+            CustomFieldsPanel(),
+        ],
+        bottom_panels=[
+            NatPolicyRulesPanel(),
+        ],
+    )
+
+    get_extra_context = FirewallPolicyView.get_extra_context
+
+
+@register_model_view(models.NatPolicy, 'add', detail=False)
+@register_model_view(models.NatPolicy, 'edit')
+class NatPolicyEditView(generic.ObjectEditView):
+    queryset = models.NatPolicy.objects.all()
+    form = forms.NatPolicyForm
+
+
+@register_model_view(models.NatPolicy, 'delete')
+class NatPolicyDeleteView(generic.ObjectDeleteView):
+    queryset = models.NatPolicy.objects.all()
+
+
+@register_model_view(models.NatPolicy, 'bulk_import', path='import', detail=False)
+class NatPolicyBulkImportView(generic.BulkImportView):
+    queryset = models.NatPolicy.objects.all()
+    model_form = forms.NatPolicyImportForm
+
+
+@register_model_view(models.NatPolicy, 'bulk_edit', path='edit', detail=False)
+class NatPolicyBulkEditView(generic.BulkEditView):
+    queryset = _nat_policy_queryset()
+    filterset = filtersets.NatPolicyFilterSet
+    table = tables.NatPolicyTable
+    form = forms.NatPolicyBulkEditForm
+
+
+@register_model_view(models.NatPolicy, 'bulk_delete', path='delete', detail=False)
+class NatPolicyBulkDeleteView(generic.BulkDeleteView):
+    queryset = _nat_policy_queryset()
+    filterset = filtersets.NatPolicyFilterSet
+    table = tables.NatPolicyTable
+
+
+@register_model_view(models.NatPolicy, 'recalculate', path='recalculate')
+class NatPolicyRecalculateView(FirewallPolicyRecalculateView):
+    """
+    Recalculate a NAT policy now. Needs the permission to change it.
+    """
+
+    queryset = models.NatPolicy.objects.all()
+
+
+#
+# NAT rules
+#
+
+
+def _nat_rule_queryset():
+    return models.NatRule.objects.select_related(
+        'policy', 'translated_address', 'translated_ip_address'
+    ).prefetch_related(
+        'values__member_object',
+        'values__member_group',
+        'values__interface__device',
+        'values__vm_interface__virtual_machine',
+    )
+
+
+@register_model_view(models.NatRule, 'list', path='', detail=False)
+class NatRuleListView(generic.ObjectListView):
+    queryset = _nat_rule_queryset()
+    table = tables.NatRuleTable
+    filterset = filtersets.NatRuleFilterSet
+    filterset_form = forms.NatRuleFilterForm
+
+
+@register_model_view(models.NatRule)
+class NatRuleView(generic.ObjectView):
+    queryset = models.NatRule.objects.select_related('policy', 'translated_address', 'translated_ip_address')
+    # The page is rendered from the layout below
+    template_name = 'generic/object.html'
+    layout = layout.SimpleLayout(
+        left_panels=[
+            NatRulePanel(),
+            PolicyCompliancePanel(),
+        ],
+        right_panels=[
+            RuleValuesPanel(),
+            TagsPanel(),
+            CommentsPanel(),
+            CustomFieldsPanel(),
+        ],
+    )
+
+    def get_extra_context(self, request, instance):
+        return rule_context(request, instance)
+
+
+@register_model_view(models.NatRule, 'add', detail=False)
+@register_model_view(models.NatRule, 'edit')
+class NatRuleEditView(generic.ObjectEditView):
+    queryset = models.NatRule.objects.all()
+    form = forms.NatRuleForm
+
+
+@register_model_view(models.NatRule, 'delete')
+class NatRuleDeleteView(generic.ObjectDeleteView):
+    queryset = models.NatRule.objects.all()
+
+
+@register_model_view(models.NatRule, 'bulk_import', path='import', detail=False)
+class NatRuleBulkImportView(generic.BulkImportView):
+    queryset = models.NatRule.objects.all()
+    model_form = forms.NatRuleImportForm
+
+
+@register_model_view(models.NatRule, 'bulk_edit', path='edit', detail=False)
+class NatRuleBulkEditView(generic.BulkEditView):
+    queryset = _nat_rule_queryset()
+    filterset = filtersets.NatRuleFilterSet
+    table = tables.NatRuleTable
+    form = forms.NatRuleBulkEditForm
+
+
+@register_model_view(models.NatRule, 'bulk_delete', path='delete', detail=False)
+class NatRuleBulkDeleteView(generic.BulkDeleteView):
+    queryset = _nat_rule_queryset()
+    filterset = filtersets.NatRuleFilterSet
+    table = tables.NatRuleTable
+
+
+@register_model_view(models.NatRule, 'hide_warning', path='hide-warning')
+class NatRuleHideWarningView(RuleHideWarningView):
+    rule_model = models.NatRule
+
+
+@register_model_view(models.NatRule, 'show_warning', path='show-warning')
+class NatRuleShowWarningView(RuleShowWarningView):
+    rule_model = models.NatRule
+
+
+#
+# NAT policy assignments
+#
+
+
+def _nat_assignment_queryset():
+    return models.NatPolicyAssignment.objects.select_related('policy', 'target', 'target_group')
+
+
+@register_model_view(models.NatPolicyAssignment, 'list', path='', detail=False)
+class NatPolicyAssignmentListView(generic.ObjectListView):
+    queryset = _nat_assignment_queryset()
+    table = tables.NatPolicyAssignmentTable
+    filterset = filtersets.NatPolicyAssignmentFilterSet
+    filterset_form = forms.NatPolicyAssignmentFilterForm
+    actions = (AddObject, BulkImport, BulkExport, BulkEdit, BulkDelete)
+
+
+@register_model_view(models.NatPolicyAssignment, 'add', detail=False)
+@register_model_view(models.NatPolicyAssignment, 'edit')
+class NatPolicyAssignmentEditView(generic.ObjectEditView):
+    queryset = models.NatPolicyAssignment.objects.all()
+    form = forms.NatPolicyAssignmentForm
+
+
+@register_model_view(models.NatPolicyAssignment, 'delete')
+class NatPolicyAssignmentDeleteView(generic.ObjectDeleteView):
+    queryset = models.NatPolicyAssignment.objects.all()
+
+
+@register_model_view(models.NatPolicyAssignment, 'bulk_import', path='import', detail=False)
+class NatPolicyAssignmentBulkImportView(generic.BulkImportView):
+    queryset = models.NatPolicyAssignment.objects.all()
+    model_form = forms.NatPolicyAssignmentImportForm
+
+
+@register_model_view(models.NatPolicyAssignment, 'bulk_edit', path='edit', detail=False)
+class NatPolicyAssignmentBulkEditView(generic.BulkEditView):
+    queryset = _nat_assignment_queryset()
+    filterset = filtersets.NatPolicyAssignmentFilterSet
+    table = tables.NatPolicyAssignmentTable
+    form = forms.NatPolicyAssignmentBulkEditForm
+
+
+@register_model_view(models.NatPolicyAssignment, 'bulk_delete', path='delete', detail=False)
+class NatPolicyAssignmentBulkDeleteView(generic.BulkDeleteView):
+    queryset = _nat_assignment_queryset()
+    filterset = filtersets.NatPolicyAssignmentFilterSet
+    table = tables.NatPolicyAssignmentTable

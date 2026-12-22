@@ -10,6 +10,10 @@ from .types import (
     FirewallRoleType,
     FirewallRuleType,
     FirewallRuleValueType,
+    NatPolicyAssignmentType,
+    NatPolicyType,
+    NatRuleType,
+    NatRuleValueType,
 )
 
 __all__ = ('FirewallManagerQuery',)
@@ -43,3 +47,15 @@ class FirewallManagerQuery:
 
     firewall_policy_assignment: FirewallPolicyAssignmentType = strawberry_django.field()
     firewall_policy_assignment_list: list[FirewallPolicyAssignmentType] = strawberry_django.field()
+
+    nat_policy: NatPolicyType = strawberry_django.field()
+    nat_policy_list: list[NatPolicyType] = strawberry_django.field()
+
+    nat_rule: NatRuleType = strawberry_django.field()
+    nat_rule_list: list[NatRuleType] = strawberry_django.field()
+
+    nat_rule_value: NatRuleValueType = strawberry_django.field()
+    nat_rule_value_list: list[NatRuleValueType] = strawberry_django.field()
+
+    nat_policy_assignment: NatPolicyAssignmentType = strawberry_django.field()
+    nat_policy_assignment_list: list[NatPolicyAssignmentType] = strawberry_django.field()

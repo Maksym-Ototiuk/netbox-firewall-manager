@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Max, Q
@@ -20,6 +20,7 @@ from ..choices import (
 )
 
 __all__ = (
+    'ALL_TECHNOLOGIES',
     'ANY_FIELDS',
     'DEFAULT_WEIGHT',
     'FIELD_VALUE_TYPES',
@@ -31,6 +32,7 @@ __all__ = (
     'RULE_INTERFACE_FIELDS',
     'INTERFACE_FIELDS_BY_DIRECTION',
     'RULE_VALUE_MEMBER_FIELDS',
+    'RuleValueMixin',
     'WEIGHT_MAX',
     'WEIGHT_MIN',
     'validate_rule_value',
@@ -69,6 +71,9 @@ INTERFACE_FIELDS_BY_DIRECTION = {
 
 # Member fields of FirewallRuleValue. Exactly one of them is set.
 RULE_VALUE_MEMBER_FIELDS = ('member_object', 'member_group', 'interface', 'vm_interface')
+
+
+ALL_TECHNOLOGIES = tuple(value for value, _label in TechnologyChoices)
 
 
 def _sorted_technologies(values):
@@ -158,6 +163,9 @@ class FirewallPolicy(PrimaryModel):
     )
 
     clone_fields = ('role', 'technologies', 'description')
+
+    # Firewalls with a compliant_* field
+    COMPLIANCE_TECHNOLOGIES = ALL_TECHNOLOGIES
 
     class Meta:
         ordering = ('name',)
@@ -314,6 +322,11 @@ class FirewallRule(PrimaryModel):
         'description',
     )
 
+    # Firewalls with a compliant_* field
+    COMPLIANCE_TECHNOLOGIES = ALL_TECHNOLOGIES
+    # Field of HiddenRuleWarning that points to rules of this model
+    HIDDEN_WARNING_FIELD = 'rule'
+
     class Meta:
         ordering = ('policy', 'position', 'pk')
         constraints = (
@@ -351,6 +364,24 @@ class FirewallRule(PrimaryModel):
 
     def is_compliant_with(self, technology):
         return getattr(self, f'compliant_{technology}', False)
+
+    def ip_families(self):
+        """
+        The IP versions the rule is installed for, by its switches.
+        """
+        return frozenset(family for family, enabled in ((4, self.ipv4), (6, self.ipv6)) if enabled)
+
+    def hash_attributes(self):
+        """
+        The attributes of the rule (besides its values) that make up the
+        content hash of its policy.
+        """
+        return {'direction': self.direction, 'action': self.action, 'log': self.log}
+
+    def no_interface_field_message(self, field_label):
+        return _('A rule of the direction {direction} has no {field}.').format(
+            direction=self.get_direction_display().lower(), field=str(field_label).lower()
+        )
 
     def clean(self):
         super().clean()
@@ -400,7 +431,70 @@ def _exactly_one_member():
     return condition
 
 
-class FirewallRuleValue(ChangeLoggedModel):
+class RuleValueMixin:
+    """
+    Methods shared by the values of filter rules and NAT rules.
+    """
+
+    def __str__(self):
+        try:
+            rule = self.rule
+        except ObjectDoesNotExist:
+            rule = f'#{self.rule_id}'
+        member = self.member
+        if member is None and self.member_field:
+            member = f'#{getattr(self, f"{self.member_field}_id")}'
+        return f'{rule}: {self.get_field_display()} {member}'
+
+    def get_absolute_url(self):
+        return self.rule.get_absolute_url()
+
+    @property
+    def member_field(self):
+        for field in RULE_VALUE_MEMBER_FIELDS:
+            if getattr(self, f'{field}_id') is not None:
+                return field
+        return None
+
+    @property
+    def member(self):
+        field = self.member_field
+        return getattr(self, field) if field else None
+
+    def clean(self):
+        super().clean()
+
+        set_fields = [f for f in RULE_VALUE_MEMBER_FIELDS if getattr(self, f'{f}_id') is not None]
+        if len(set_fields) != 1:
+            raise ValidationError(_('Select exactly one value.'))
+        if self.rule_id is None or not self.field:
+            return
+        validate_rule_value(self.rule, self.field, set_fields[0], self.member)
+
+
+def rule_value_constraints():
+    """
+    Constraints of a rule value model: exactly one member, each value once
+    per field.
+    """
+    return (
+        models.CheckConstraint(
+            condition=_exactly_one_member(),
+            name='%(app_label)s_%(class)s_one_member',
+            violation_error_message=_('Select exactly one value.'),
+        ),
+        *(
+            models.UniqueConstraint(
+                fields=('rule', 'field', member),
+                name=f'%(app_label)s_%(class)s_unique_{member}',
+                violation_error_message=_('This value is already in the field.'),
+            )
+            for member in RULE_VALUE_MEMBER_FIELDS
+        ),
+    )
+
+
+class FirewallRuleValue(RuleValueMixin, ChangeLoggedModel):
     """
     A value of a field of a rule: an object or a group of the plugin, or a
     NetBox interface or VM interface (interface fields). Exactly one of the
@@ -457,58 +551,9 @@ class FirewallRuleValue(ChangeLoggedModel):
 
     class Meta:
         ordering = ('rule', 'field', 'pk')
-        constraints = (
-            models.CheckConstraint(
-                condition=_exactly_one_member(),
-                name='%(app_label)s_%(class)s_one_member',
-                violation_error_message=_('Select exactly one value.'),
-            ),
-            *(
-                models.UniqueConstraint(
-                    fields=('rule', 'field', member),
-                    name=f'%(app_label)s_%(class)s_unique_{member}',
-                    violation_error_message=_('This value is already in the field.'),
-                )
-                for member in RULE_VALUE_MEMBER_FIELDS
-            ),
-        )
+        constraints = rule_value_constraints()
         verbose_name = _('rule value')
         verbose_name_plural = _('rule values')
-
-    def __str__(self):
-        try:
-            rule = self.rule
-        except FirewallRule.DoesNotExist:
-            rule = f'#{self.rule_id}'
-        member = self.member
-        if member is None and self.member_field:
-            member = f'#{getattr(self, f"{self.member_field}_id")}'
-        return f'{rule}: {self.get_field_display()} {member}'
-
-    def get_absolute_url(self):
-        return self.rule.get_absolute_url()
-
-    @property
-    def member_field(self):
-        for field in RULE_VALUE_MEMBER_FIELDS:
-            if getattr(self, f'{field}_id') is not None:
-                return field
-        return None
-
-    @property
-    def member(self):
-        field = self.member_field
-        return getattr(self, field) if field else None
-
-    def clean(self):
-        super().clean()
-
-        set_fields = [f for f in RULE_VALUE_MEMBER_FIELDS if getattr(self, f'{f}_id') is not None]
-        if len(set_fields) != 1:
-            raise ValidationError(_('Select exactly one value.'))
-        if self.rule_id is None or not self.field:
-            return
-        validate_rule_value(self.rule, self.field, set_fields[0], self.member)
 
 
 def validate_rule_value(rule, field, member_field, member):
@@ -522,11 +567,7 @@ def validate_rule_value(rule, field, member_field, member):
             _('The {field} of this rule is "any": it takes no values.').format(field=str(field_label).lower())
         )
     if field in RULE_INTERFACE_FIELDS and field not in rule.interface_fields:
-        raise ValidationError(
-            _('A rule of the direction {direction} has no {field}.').format(
-                direction=rule.get_direction_display().lower(), field=str(field_label).lower()
-            )
-        )
+        raise ValidationError(rule.no_interface_field_message(field_label))
     if member_field in ('interface', 'vm_interface'):
         if field not in RULE_INTERFACE_FIELDS:
             raise ValidationError(_('NetBox interfaces are values of the interface fields only.'))
@@ -545,7 +586,78 @@ def validate_rule_value(rule, field, member_field, member):
         )
 
 
-class FirewallPolicyAssignment(NetBoxModel):
+class PolicyAssignmentMixin:
+    """
+    Methods shared by the assignments of filter policies and NAT policies.
+    """
+
+    def __str__(self):
+        try:
+            policy = self.policy
+        except ObjectDoesNotExist:
+            policy = f'#{self.policy_id}'
+        assigned = self.assigned_object
+        if assigned is None:
+            assigned = f'#{self.target_id or self.target_group_id}'
+        return f'{policy} → {assigned}'
+
+    def get_absolute_url(self):
+        return self.policy.get_absolute_url()
+
+    @property
+    def assigned_object(self):
+        if self.target_id:
+            return self.target
+        if self.target_group_id:
+            return self.target_group
+        return None
+
+    def clean(self):
+        super().clean()
+        if bool(self.target_id) == bool(self.target_group_id):
+            raise ValidationError(_('Select a target or a target group.'))
+        if self.target_id:
+            if self.target.type != ObjectTypeChoices.TYPE_TARGET:
+                raise ValidationError({'target': _('Select a target.')})
+            if self.policy_id and self.target.technology not in (self.policy.technologies or ()):
+                raise ValidationError({'target': self.technology_mismatch_message()})
+        if self.target_group_id and self.target_group.type != GroupTypeChoices.TYPE_TARGET:
+            raise ValidationError({'target_group': _('Select a target group.')})
+
+    def technology_mismatch_message(self):
+        return _(
+            'The target uses {technology}, but the policy is written for {technologies}. Add {technology} to the '
+            'firewalls of the policy first.'
+        ).format(
+            technology=self.target.get_technology_display(),
+            technologies=self.policy.get_technologies_display(),
+        )
+
+
+def assignment_constraints():
+    return (
+        models.CheckConstraint(
+            condition=(
+                Q(target__isnull=False, target_group__isnull=True)
+                | Q(target__isnull=True, target_group__isnull=False)
+            ),
+            name='%(app_label)s_%(class)s_target_or_group',
+            violation_error_message=_('Select a target or a target group.'),
+        ),
+        models.UniqueConstraint(
+            fields=('policy', 'target'),
+            name='%(app_label)s_%(class)s_unique_target',
+            violation_error_message=_('The policy is already assigned to this target.'),
+        ),
+        models.UniqueConstraint(
+            fields=('policy', 'target_group'),
+            name='%(app_label)s_%(class)s_unique_target_group',
+            violation_error_message=_('The policy is already assigned to this target group.'),
+        ),
+    )
+
+
+class FirewallPolicyAssignment(PolicyAssignmentMixin, NetBoxModel):
     """
     A policy installed on a target, or on all targets of a target group.
     Several policies on a target are stacked by weight: the rules of the
@@ -593,69 +705,9 @@ class FirewallPolicyAssignment(NetBoxModel):
 
     class Meta:
         ordering = ('policy', 'weight', 'pk')
-        constraints = (
-            models.CheckConstraint(
-                condition=(
-                    Q(target__isnull=False, target_group__isnull=True)
-                    | Q(target__isnull=True, target_group__isnull=False)
-                ),
-                name='%(app_label)s_%(class)s_target_or_group',
-                violation_error_message=_('Select a target or a target group.'),
-            ),
-            models.UniqueConstraint(
-                fields=('policy', 'target'),
-                name='%(app_label)s_%(class)s_unique_target',
-                violation_error_message=_('The policy is already assigned to this target.'),
-            ),
-            models.UniqueConstraint(
-                fields=('policy', 'target_group'),
-                name='%(app_label)s_%(class)s_unique_target_group',
-                violation_error_message=_('The policy is already assigned to this target group.'),
-            ),
-        )
+        constraints = assignment_constraints()
         verbose_name = _('policy assignment')
         verbose_name_plural = _('policy assignments')
-
-    def __str__(self):
-        try:
-            policy = self.policy
-        except FirewallPolicy.DoesNotExist:
-            policy = f'#{self.policy_id}'
-        assigned = self.assigned_object
-        if assigned is None:
-            assigned = f'#{self.target_id or self.target_group_id}'
-        return f'{policy} → {assigned}'
-
-    def get_absolute_url(self):
-        return self.policy.get_absolute_url()
-
-    @property
-    def assigned_object(self):
-        if self.target_id:
-            return self.target
-        if self.target_group_id:
-            return self.target_group
-        return None
-
-    def clean(self):
-        super().clean()
-        if bool(self.target_id) == bool(self.target_group_id):
-            raise ValidationError(_('Select a target or a target group.'))
-        if self.target_id:
-            if self.target.type != ObjectTypeChoices.TYPE_TARGET:
-                raise ValidationError({'target': _('Select a target.')})
-            if self.policy_id and self.target.technology not in (self.policy.technologies or ()):
-                raise ValidationError({
-                    'target': _(
-                        'The target uses {technology}, but the policy is written for {technologies}. Add '
-                        '{technology} to the firewalls of the policy first.'
-                    ).format(
-                        technology=self.target.get_technology_display(),
-                        technologies=self.policy.get_technologies_display(),
-                    ),
-                })
-        if self.target_group_id and self.target_group.type != GroupTypeChoices.TYPE_TARGET:
-            raise ValidationError({'target_group': _('Select a target group.')})
 
 
 class HiddenRuleWarning(BaseModel):
@@ -680,7 +732,17 @@ class HiddenRuleWarning(BaseModel):
         to='netbox_firewall_manager.FirewallRule',
         on_delete=models.CASCADE,
         related_name='hidden_warnings',
+        blank=True,
+        null=True,
         verbose_name=_('rule'),
+    )
+    nat_rule = models.ForeignKey(
+        to='netbox_firewall_manager.NatRule',
+        on_delete=models.CASCADE,
+        related_name='hidden_warnings',
+        blank=True,
+        null=True,
+        verbose_name=_('NAT rule'),
     )
     target = models.ForeignKey(
         to='netbox_firewall_manager.FirewallObject',
@@ -700,13 +762,23 @@ class HiddenRuleWarning(BaseModel):
     class Meta:
         ordering = ('user', 'rule', 'target')
         constraints = (
+            models.CheckConstraint(
+                condition=(
+                    Q(rule__isnull=False, nat_rule__isnull=True) | Q(rule__isnull=True, nat_rule__isnull=False)
+                ),
+                name='%(app_label)s_%(class)s_rule_or_nat_rule',
+            ),
             models.UniqueConstraint(
                 fields=('user', 'rule', 'target'),
                 name='%(app_label)s_%(class)s_unique_user_rule_target',
+            ),
+            models.UniqueConstraint(
+                fields=('user', 'nat_rule', 'target'),
+                name='%(app_label)s_%(class)s_unique_user_nat_rule_target',
             ),
         )
         verbose_name = _('hidden rule warning')
         verbose_name_plural = _('hidden rule warnings')
 
     def __str__(self):
-        return f'{self.rule_id}/{self.target_id}'
+        return f'{self.rule_id or self.nat_rule_id}/{self.target_id}'

@@ -7,8 +7,8 @@ with **UFW** or **nftables**, deployed with the Ansible roles
 [ansible-role-nft](https://github.com/Maksym-Ototiuk/ansible-role-nft).
 
 > **Status: alpha.** The plugin keeps **objects, groups, personal access
-> methods and policies** with their rules and assignments, and checks what
-> each firewall can express. Rendering the firewall configuration and
+> methods, policies and NAT policies** with their rules and assignments, and
+> checks what each firewall can express. Rendering the firewall configuration and
 > deployment are planned (see [TODO](#todo)): nothing is installed on the
 > targets yet. Until version 1.0 the database schema can change without a
 > migration path, see [Upgrading](#upgrading-before-10).
@@ -32,7 +32,9 @@ of FortiManager or Check Point:
 **Policies** are ordered lists of rules built from these objects and groups,
 assigned to targets and target groups. One policy can be written for several
 firewalls at once (for example UFW and nftables) and installed on targets of
-each of them.
+each of them. **NAT policies** hold address translation rules (masquerade,
+SNAT, DNAT, redirect) for nftables targets, built from the same objects and
+groups.
 
 Each user keeps their own **access methods** (SSH keys, API tokens) for the
 targets, encrypted and hidden from everybody else, administrators included.
@@ -45,7 +47,7 @@ not be installed and why.
 ## Features
 
 - Menu **Firewall Manager (beta)** with the sections *Objects & Groups*,
-  *Policies*, *Access* and *Settings*.
+  *Policies*, *NAT Policies*, *Access* and *Settings*.
 - Address objects: host, network, range and IPv4 wildcard (non-contiguous
   mask), IPv4 and IPv6.
 - Service objects: TCP, UDP or TCP/UDP with one list of ports, ICMP and
@@ -75,13 +77,16 @@ not be installed and why.
 - Rules that can be disabled; rules that a firewall of the policy cannot
   express cannot be enabled.
 - Assignments of policies to targets and target groups, stacked by weight.
+- NAT policies for nftables targets: masquerade, SNAT, DNAT (with an
+  automatic permission of the forwarded connections) and redirect, with the
+  match fields of rules and a translated address and port.
 - Highlighted rules that would not be installed (empty groups, IP versions
   filtered out) and warnings about NetBox interfaces of other devices, which
   each user can hide for themselves.
 - A content hash per policy, recalculated when anything it uses changes,
   including NetBox objects; *Recalculate now*, and on group pages the number
   of policies that wait for recalculation.
-- Roles with colors for objects, groups and policies.
+- Roles with colors for objects, groups, policies and NAT policies.
 - Filters for compliance, duplicates and unused objects and groups, and for
   policies by group, object, target and pending recalculation.
 - Bulk import, export, edit and delete; global search; REST API and GraphQL.
@@ -380,6 +385,56 @@ and the page of a group tells how many policies that use the group wait.
 takes the current content as the new revision. Rendering the configuration
 of the targets from it is planned.
 
+### NAT policies
+
+*Firewall Manager (beta) → NAT Policies* holds the address translation of
+nftables targets: **NAT policies** with their **NAT rules** and **NAT
+assignments**. They work like policies, rules and assignments: ordered
+rules, values from objects and groups, assignments to targets and target
+groups stacked by weight, the same highlighting, warnings, flags,
+recalculation and *Recalculate now*.
+
+NAT policies are installed on **nftables targets only**: UFW, as managed by
+ansible-role-ufw, has no NAT. They can be assigned directly only to
+nftables targets; the other targets of an assigned target group are
+skipped, and the pages of the NAT policy and of the target say so.
+
+A NAT rule has a **type**:
+
+| Type       | What it does | Interface | Translation |
+| ---------- | ------------ | --------- | ----------- |
+| Masquerade | packets that leave get the address of the outgoing interface as their source | outgoing | none |
+| SNAT       | packets that leave get the translated address (and port) as their source | outgoing | address, optional port |
+| DNAT       | packets that arrive are sent to the translated address (and port) | incoming | address, optional port |
+| Redirect   | packets that arrive are sent to a port of the target itself | incoming | optional port |
+
+- The **match fields** are those of rules: source, destination and service
+  (*any* or values) and the interface of the type (without values: any
+  interface).
+- The **translated address** is a host object or a NetBox IP address. Its
+  IP version is the IP version of an SNAT or DNAT rule: the IPv4 / IPv6
+  switches apply to masquerade and redirect only.
+- A **translated port** needs a service of TCP or UDP ports only (not
+  *any*): such a rule is not compliant with nftables otherwise, and it
+  cannot be enabled.
+- What the type does not use is cleared when the rule is saved, for
+  example the translated address of a masquerade rule, and changing the type
+  removes the values of the interface field the new type does not have.
+- **Allow forwarding** (DNAT, on by default): the forwarded connections the
+  rule translates are allowed, before the rules of the filter policies.
+  Without it, add a forwarded rule to a policy of the target.
+
+The plugin does not enable IP forwarding on the targets
+(`net.ipv4.ip_forward`, `net.ipv6.conf.all.forwarding`). NAT of traffic
+that passes through the target (masquerade, SNAT and DNAT for other hosts)
+needs it: set it on the target.
+
+Host objects and NetBox IP addresses used as a translated address cannot be
+deleted, as the values of rules. In CSV import, the type is `masquerade`,
+`snat`, `dnat` or `redirect`, the translated address is given by the ID of
+the host object (`translated_address`) or of the NetBox IP address
+(`translated_ip_address`), and the values as for rules.
+
 ### Access methods
 
 *Firewall Manager (beta) → Access Methods* lists your own access methods. Every
@@ -439,6 +494,10 @@ enabled rules are. Rules are always compliant with nftables. The compliance
 of target groups does not matter for policies: the firewalls of the policy
 decide on which targets it is installed.
 
+NAT rules are compliant with nftables when a translated port comes with a
+service of TCP or UDP ports only, and the translated address of SNAT and
+DNAT has an IP address. They are never compliant with UFW.
+
 ## Limitations
 
 - Duplicates are exact values only; overlapping networks are not detected
@@ -455,8 +514,10 @@ decide on which targets it is installed.
   Very large group hierarchies and policies can make such requests slower.
 - Nothing is rendered or deployed yet: policies are calculated, but not
   installed on the targets, and access methods are stored, but not used.
-- Rules have no NAT, no rate limits (UFW `limit`) and no connection state
-  options; the firewalls' own default policies are not managed.
+- NAT is supported on nftables targets only; NAT of clouds (for example
+  Azure NAT Gateway) is not supported yet.
+- Rules have no rate limits (UFW `limit`) and no connection state options;
+  the firewalls' own default policies are not managed.
 - Access methods have no REST API and no GraphQL: secrets are entered in the
   web interface only.
 
@@ -597,13 +658,18 @@ REST API endpoints, under `/api/plugins/firewall-manager/`:
 | `rules/`              | rules with their values    |
 | `rule-values/`        | values of rules, one by one |
 | `policy-assignments/` | assignments of policies    |
+| `nat-policies/`       | NAT policies               |
+| `nat-rules/`          | NAT rules with their values |
+| `nat-rule-values/`    | values of NAT rules, one by one |
+| `nat-policy-assignments/` | assignments of NAT policies |
 
 Port lists are written as lists of inclusive ranges, like VLAN ID ranges in
 NetBox: `"ports": [[80, 80], [8000, 8100]]`. The calculated fields of
 groups (`compliant_ufw`, `compliant_nftables`, `has_duplicates`,
 `content_hash`) and of policies and rules (`compliant_ufw`,
 `compliant_nftables`, `flags`, `content_hash`, `revision_hash`,
-`recalculated`, `pending`) are read-only.
+`recalculated`, `pending`) are read-only, and so are those of NAT policies
+and NAT rules (`compliant_nftables`, `flags`, the hashes, `translation`).
 
 The firewalls of a policy are a list: `"technologies": ["ufw", "nftables"]`.
 The values of a rule are lists of IDs per field and kind, named as the CSV
@@ -624,9 +690,31 @@ columns, for example:
 A list that is given replaces the values of its kind; lists that are not
 given are kept. They are read as nested objects.
 
+NAT rules take the same value lists; the type selects the interface field
+(`in_interface_*` for DNAT and redirect, `out_interface_*` for masquerade
+and SNAT):
+
+```json
+{
+  "policy": 2,
+  "type": "dnat",
+  "translated_address": 15,
+  "translated_port": 8080,
+  "source_any": true,
+  "destination_objects": [16],
+  "service_objects": [7],
+  "in_interface_objects": [3]
+}
+```
+
+What the type does not use is cleared, and for SNAT and DNAT `ipv4` and
+`ipv6` follow the translated address. `translation` shows the translation
+as nftables writes it, for example `10.0.0.10:8080`.
+
 GraphQL query fields: `firewall_role`, `firewall_object`, `firewall_group`,
 `firewall_group_member`, `firewall_policy`, `firewall_rule`,
-`firewall_rule_value`, `firewall_policy_assignment` and their `_list`
+`firewall_rule_value`, `firewall_policy_assignment`, `nat_policy`,
+`nat_rule`, `nat_rule_value`, `nat_policy_assignment` and their `_list`
 variants.
 
 Access methods are not available in the REST API and GraphQL.
@@ -674,8 +762,8 @@ section.
 Planned work, in this order:
 
 1. **Rendering**: variables for the UFW and nftables roles from the policies
-   of each target, the revision of each target (installed and current),
-   recalculation after changes and on a schedule.
+   and NAT policies of each target, the revision of each target (installed
+   and current), recalculation after changes and on a schedule.
 2. **Deployment** with Ansible from the NetBox server, in queues and workers
    of its own, each run isolated (own ssh-agent, own connection and data
    directories), with the access method of the user who deploys; the

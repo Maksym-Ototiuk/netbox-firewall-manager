@@ -1,6 +1,6 @@
 from django import forms
 from django.contrib import messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 
@@ -51,7 +51,6 @@ from ..models import (
     FirewallPolicyAssignment,
     FirewallRole,
     FirewallRule,
-    FirewallRuleValue,
 )
 
 __all__ = (
@@ -68,6 +67,10 @@ __all__ = (
     'FirewallRuleForm',
     'FirewallRuleImportForm',
     'RULE_VALUE_FORM_FIELDS',
+    'RuleValueCSVFieldsMixin',
+    'RuleValueFieldsMixin',
+    'RuleValuesFormMixin',
+    'TrueByDefaultMixin',
     'disable_noncompliant_rules',
 )
 
@@ -324,21 +327,76 @@ def _any_fields():
 
 class RuleValuesFormMixin:
     """
-    Values of a rule in a form: validation (any or values, compliance) and
-    saving them as FirewallRuleValue.
+    Values of a rule (a filter rule or a NAT rule) in a form: validation
+    (any or values, compliance) and saving them as rule values.
 
     A rule field is edited when the form has its form fields. An import that
     updates a rule has only the columns given: the other rule fields keep
     their "any" and their values.
     """
 
+    # The field of the rule that selects its interface fields, and the
+    # interface fields by its value
+    rule_selector = 'direction'
+    interface_fields_by_selector = INTERFACE_FIELDS_BY_DIRECTION
+    # Fields of the rule taken from the form to check its compliance
+    compliance_attrs = ('direction', 'enabled', 'ipv4', 'ipv6')
+    compliance_hint = _('Disable the rule, change its values or the firewalls of the policy.')
+
     def _rule_fields(self):
         """
         The rule fields of the rule: source, destination, service and the
-        interface fields of its direction.
+        interface fields of its direction (or of its type, for NAT rules).
         """
-        direction = self.cleaned_data.get('direction') or self.instance.direction
-        return [*ANY_FIELDS, *INTERFACE_FIELDS_BY_DIRECTION.get(direction, ())]
+        selector = self.cleaned_data.get(self.rule_selector) or getattr(self.instance, self.rule_selector)
+        return [*ANY_FIELDS, *self.interface_fields_by_selector.get(selector, ())]
+
+    def _value_fieldsets(self, interface_fields):
+        """
+        The fieldsets of the values: source, destination, service and the
+        given interface fields. Removes the form fields of the other
+        interface fields.
+        """
+        labels = dict(RuleFieldChoices)
+        fieldsets = []
+        for field, form_fields in RULE_VALUE_FORM_FIELDS.items():
+            if field in ANY_FIELDS:
+                fieldsets.append(FieldSet(f'{field}_any', *form_fields, name=labels[field]))
+            elif field in interface_fields:
+                fieldsets.append(FieldSet(*form_fields, name=labels[field]))
+            else:
+                for name in form_fields:
+                    del self.fields[name]
+        for field in interface_fields:
+            first = next(iter(RULE_VALUE_FORM_FIELDS[field]))
+            self.fields[first].help_text = _(
+                'No values: any interface. A NetBox interface applies only on the target of its device or '
+                'virtual machine.'
+            )
+        return fieldsets
+
+    def _set_value_initial(self):
+        reverse = {
+            (field, member_field): name
+            for field, form_fields in RULE_VALUE_FORM_FIELDS.items()
+            for name, member_field in form_fields.items()
+        }
+        for value in self.instance.values.all():
+            member_field = value.member_field
+            if member_field is None:
+                continue
+            name = reverse[(value.field, member_field)]
+            self.initial.setdefault(name, []).append(getattr(value, f'{member_field}_id'))
+
+    def _update_errors(self, errors):
+        # Errors of the model on fields the form does not have (an import
+        # that updates some columns only) become errors of the form
+        if hasattr(errors, 'error_dict'):
+            error_dict = {}
+            for name, messages in errors.error_dict.items():
+                error_dict.setdefault(name if name in self.fields else NON_FIELD_ERRORS, []).extend(messages)
+            errors = ValidationError(error_dict)
+        super()._update_errors(errors)
 
     @staticmethod
     def _form_field_names(field):
@@ -428,9 +486,10 @@ class RuleValuesFormMixin:
         from ..rules import resolve_rule
 
         rule = self.instance
-        for name in ('direction', 'enabled', 'ipv4', 'ipv6', *(f'{field}_any' for field in ANY_FIELDS)):
+        for name in (*self.compliance_attrs, *(f'{field}_any' for field in ANY_FIELDS)):
             if name in self.fields and name in self.cleaned_data:
                 setattr(rule, name, self.cleaned_data[name])
+        self.prepare_rule(rule)
         policy = self.cleaned_data.get('policy') or getattr(rule, 'policy', None)
         if not rule.enabled or policy is None:
             return
@@ -445,11 +504,17 @@ class RuleValuesFormMixin:
         ]
         if problems:
             self.add_error('enabled' if 'enabled' in self.fields else None, ValidationError(
-                [*problems, _('Disable the rule, change its values or the firewalls of the policy.')]
+                [*problems, self.compliance_hint]
             ))
         else:
             # Checked here with the new values; the model checks the saved values only
             rule._skip_compliance_check = True
+
+    def prepare_rule(self, rule):
+        """
+        Called with the rule and the values of the form, before its
+        compliance is checked.
+        """
 
     def save_rule_values(self, rule):
         selected = self._selected_values()
@@ -470,7 +535,7 @@ class RuleValuesFormMixin:
             if key in existing:
                 continue
             field, member_field, _pk = key
-            value = FirewallRuleValue(rule=rule, field=field, **{member_field: member})
+            value = rule.values.model(rule=rule, field=field, **{member_field: member})
             value.full_clean()
             value.save()
 
@@ -518,40 +583,11 @@ class FirewallRuleForm(RuleValuesFormMixin, RuleValueFieldsMixin, PrimaryModelFo
             self._set_value_initial()
 
         direction = get_field_value(self, 'direction') or RuleDirectionChoices.DIRECTION_IN
-        interface_fields = INTERFACE_FIELDS_BY_DIRECTION.get(direction, ())
-        labels = dict(RuleFieldChoices)
-        fieldsets = [
+        self.fieldsets = (
             FieldSet('policy', 'position', 'name', 'enabled', 'description', 'tags', name=_('Rule')),
             FieldSet('direction', 'action', 'log', 'ipv4', 'ipv6', name=_('Match')),
-        ]
-        for field, form_fields in RULE_VALUE_FORM_FIELDS.items():
-            if field in ANY_FIELDS:
-                fieldsets.append(FieldSet(f'{field}_any', *form_fields, name=labels[field]))
-            elif field in interface_fields:
-                fieldsets.append(FieldSet(*form_fields, name=labels[field]))
-            else:
-                for name in form_fields:
-                    del self.fields[name]
-        self.fieldsets = tuple(fieldsets)
-        for field in interface_fields:
-            first = next(iter(RULE_VALUE_FORM_FIELDS[field]))
-            self.fields[first].help_text = _(
-                'No values: any interface. A NetBox interface applies only on the target of its device or '
-                'virtual machine.'
-            )
-
-    def _set_value_initial(self):
-        reverse = {
-            (field, member_field): name
-            for field, form_fields in RULE_VALUE_FORM_FIELDS.items()
-            for name, member_field in form_fields.items()
-        }
-        for value in self.instance.values.all():
-            member_field = value.member_field
-            if member_field is None:
-                continue
-            name = reverse[(value.field, member_field)]
-            self.initial.setdefault(name, []).append(getattr(value, f'{member_field}_id'))
+            *self._value_fieldsets(INTERFACE_FIELDS_BY_DIRECTION.get(direction, ())),
+        )
 
     def clean(self):
         super().clean()
@@ -592,7 +628,28 @@ RuleValueCSVFieldsMixin = type(
 )
 
 
-class FirewallRuleImportForm(RuleValuesFormMixin, RuleValueCSVFieldsMixin, PrimaryModelImportForm):
+class TrueByDefaultMixin:
+    """
+    Import forms: enabled, ipv4 and ipv6 are true when the column is empty.
+    """
+
+    def _true_by_default(self, name):
+        value = self.cleaned_data.get(name)
+        return True if value is None else value
+
+    def clean_enabled(self):
+        return self._true_by_default('enabled')
+
+    def clean_ipv4(self):
+        return self._true_by_default('ipv4')
+
+    def clean_ipv6(self):
+        return self._true_by_default('ipv6')
+
+
+class FirewallRuleImportForm(
+    TrueByDefaultMixin, RuleValuesFormMixin, RuleValueCSVFieldsMixin, PrimaryModelImportForm
+):
     policy = CSVModelChoiceField(
         label=_('Policy'),
         queryset=FirewallPolicy.objects.all(),
@@ -642,19 +699,6 @@ class FirewallRuleImportForm(RuleValuesFormMixin, RuleValueCSVFieldsMixin, Prima
 
     def clean_action(self):
         return self.cleaned_data.get('action') or RuleActionChoices.ACTION_ALLOW
-
-    def _true_by_default(self, name):
-        value = self.cleaned_data.get(name)
-        return True if value is None else value
-
-    def clean_enabled(self):
-        return self._true_by_default('enabled')
-
-    def clean_ipv4(self):
-        return self._true_by_default('ipv4')
-
-    def clean_ipv6(self):
-        return self._true_by_default('ipv6')
 
     def clean(self):
         super().clean()

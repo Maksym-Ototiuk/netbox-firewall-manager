@@ -15,5 +15,9 @@ router.register('policies', views.FirewallPolicyViewSet)
 router.register('rules', views.FirewallRuleViewSet)
 router.register('rule-values', views.FirewallRuleValueViewSet)
 router.register('policy-assignments', views.FirewallPolicyAssignmentViewSet)
+router.register('nat-policies', views.NatPolicyViewSet)
+router.register('nat-rules', views.NatRuleViewSet)
+router.register('nat-rule-values', views.NatRuleValueViewSet)
+router.register('nat-policy-assignments', views.NatPolicyAssignmentViewSet)
 
 urlpatterns = router.urls

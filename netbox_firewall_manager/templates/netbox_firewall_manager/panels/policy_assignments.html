@@ -19,11 +19,11 @@
           </td>
           <td class="text-end">{{ assignment.weight }}</td>
           <td class="text-end text-nowrap">
-            {% if perms.netbox_firewall_manager.change_firewallpolicyassignment %}
-              <a href="{% url 'plugins:netbox_firewall_manager:firewallpolicyassignment_edit' pk=assignment.pk %}?return_url={{ request.path }}" class="btn btn-sm btn-warning" title="{% trans "Edit" %}"><i class="mdi mdi-pencil" aria-hidden="true"></i></a>
+            {% if can_change_assignment %}
+              <a href="{% url assignment_view|add:'_edit' pk=assignment.pk %}?return_url={{ request.path }}" class="btn btn-sm btn-warning" title="{% trans "Edit" %}"><i class="mdi mdi-pencil" aria-hidden="true"></i></a>
             {% endif %}
-            {% if perms.netbox_firewall_manager.delete_firewallpolicyassignment %}
-              <a href="{% url 'plugins:netbox_firewall_manager:firewallpolicyassignment_delete' pk=assignment.pk %}?return_url={{ request.path }}" class="btn btn-sm btn-danger" title="{% trans "Delete" %}"><i class="mdi mdi-trash-can-outline" aria-hidden="true"></i></a>
+            {% if can_delete_assignment %}
+              <a href="{% url assignment_view|add:'_delete' pk=assignment.pk %}?return_url={{ request.path }}" class="btn btn-sm btn-danger" title="{% trans "Delete" %}"><i class="mdi mdi-trash-can-outline" aria-hidden="true"></i></a>
             {% endif %}
           </td>
         </tr>
@@ -47,7 +47,7 @@
             <a href="{{ item.target.get_absolute_url }}">{{ item.target }}</a>
             <span class="text-muted">{{ item.target.get_technology_display }}</span>
             {% if not item.supported %}
-              <span data-bs-toggle="tooltip" title="{% trans "The target uses a firewall the policy is not written for: the policy is not installed on it." %}"><i class="mdi mdi-alert" aria-hidden="true"></i> {% trans "skipped" %}</span>
+              <span data-bs-toggle="tooltip" title="{% if is_nat %}{% trans "NAT policies are installed on nftables targets only: the policy is not installed on this target." %}{% else %}{% trans "The target uses a firewall the policy is not written for: the policy is not installed on it." %}{% endif %}"><i class="mdi mdi-alert" aria-hidden="true"></i> {% trans "skipped" %}</span>
             {% endif %}
           </span>
           <span class="text-muted">{% if item.via %}{% trans "via" %} {{ item.via }}, {% endif %}{{ item.weight }}</span>

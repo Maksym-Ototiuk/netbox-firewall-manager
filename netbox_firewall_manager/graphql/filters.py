@@ -23,6 +23,10 @@ __all__ = (
     'FirewallRoleFilter',
     'FirewallRuleFilter',
     'FirewallRuleValueFilter',
+    'NatPolicyAssignmentFilter',
+    'NatPolicyFilter',
+    'NatRuleFilter',
+    'NatRuleValueFilter',
 )
 
 IntegerLookup = Annotated['IntegerLookup', strawberry.lazy('netbox.graphql.filter_lookups')]
@@ -142,6 +146,65 @@ class FirewallRuleValueFilter(ChangeLoggedModelFilter):
 class FirewallPolicyAssignmentFilter(NetBoxModelFilter):
     policy: (
         Annotated['FirewallPolicyFilter', strawberry.lazy('netbox_firewall_manager.graphql.filters')] | None
+    ) = strawberry_django.filter_field()
+    policy_id: ID | None = strawberry_django.filter_field()
+    target_id: ID | None = strawberry_django.filter_field()
+    target_group_id: ID | None = strawberry_django.filter_field()
+    weight: IntegerLookup | None = strawberry_django.filter_field()
+
+
+@strawberry_django.filter_type(models.NatPolicy, lookups=True)
+class NatPolicyFilter(PrimaryModelFilter):
+    name: StrFilterLookup | None = strawberry_django.filter_field()
+    role: (
+        Annotated['FirewallRoleFilter', strawberry.lazy('netbox_firewall_manager.graphql.filters')] | None
+    ) = strawberry_django.filter_field()
+    role_id: ID | None = strawberry_django.filter_field()
+    compliant_nftables: FilterLookup[bool] | None = strawberry_django.filter_field()
+    content_hash: StrFilterLookup | None = strawberry_django.filter_field()
+    revision_hash: StrFilterLookup | None = strawberry_django.filter_field()
+
+
+@strawberry_django.filter_type(models.NatRule, lookups=True)
+class NatRuleFilter(PrimaryModelFilter):
+    policy: (
+        Annotated['NatPolicyFilter', strawberry.lazy('netbox_firewall_manager.graphql.filters')] | None
+    ) = strawberry_django.filter_field()
+    policy_id: ID | None = strawberry_django.filter_field()
+    position: IntegerLookup | None = strawberry_django.filter_field()
+    name: StrFilterLookup | None = strawberry_django.filter_field()
+    enabled: FilterLookup[bool] | None = strawberry_django.filter_field()
+    type: StrFilterLookup | None = strawberry_django.filter_field()
+    translated_address_id: ID | None = strawberry_django.filter_field()
+    translated_ip_address_id: ID | None = strawberry_django.filter_field()
+    translated_port: IntegerLookup | None = strawberry_django.filter_field()
+    allow_forward: FilterLookup[bool] | None = strawberry_django.filter_field()
+    log: FilterLookup[bool] | None = strawberry_django.filter_field()
+    ipv4: FilterLookup[bool] | None = strawberry_django.filter_field()
+    ipv6: FilterLookup[bool] | None = strawberry_django.filter_field()
+    source_any: FilterLookup[bool] | None = strawberry_django.filter_field()
+    destination_any: FilterLookup[bool] | None = strawberry_django.filter_field()
+    service_any: FilterLookup[bool] | None = strawberry_django.filter_field()
+    compliant_nftables: FilterLookup[bool] | None = strawberry_django.filter_field()
+
+
+@strawberry_django.filter_type(models.NatRuleValue, lookups=True)
+class NatRuleValueFilter(ChangeLoggedModelFilter):
+    rule: (
+        Annotated['NatRuleFilter', strawberry.lazy('netbox_firewall_manager.graphql.filters')] | None
+    ) = strawberry_django.filter_field()
+    rule_id: ID | None = strawberry_django.filter_field()
+    field: StrFilterLookup | None = strawberry_django.filter_field()
+    member_object_id: ID | None = strawberry_django.filter_field()
+    member_group_id: ID | None = strawberry_django.filter_field()
+    interface_id: ID | None = strawberry_django.filter_field()
+    vm_interface_id: ID | None = strawberry_django.filter_field()
+
+
+@strawberry_django.filter_type(models.NatPolicyAssignment, lookups=True)
+class NatPolicyAssignmentFilter(NetBoxModelFilter):
+    policy: (
+        Annotated['NatPolicyFilter', strawberry.lazy('netbox_firewall_manager.graphql.filters')] | None
     ) = strawberry_django.filter_field()
     policy_id: ID | None = strawberry_django.filter_field()
     target_id: ID | None = strawberry_django.filter_field()

@@ -28,6 +28,7 @@ from virtualization.models import VMInterface
 from ..choices import (
     AddressTypeChoices,
     GroupTypeChoices,
+    NatTypeChoices,
     ObjectTypeChoices,
     RuleActionChoices,
     RuleDirectionChoices,
@@ -42,6 +43,7 @@ from ..models import (
     FIELD_VALUE_TYPES,
     INTERFACE_FIELDS,
     INTERFACE_FIELDS_BY_DIRECTION,
+    INTERFACE_FIELDS_BY_NAT_TYPE,
     SERVICE_FIELDS,
     TARGET_FIELDS,
     FirewallGroup,
@@ -52,6 +54,10 @@ from ..models import (
     FirewallRole,
     FirewallRule,
     FirewallRuleValue,
+    NatPolicy,
+    NatPolicyAssignment,
+    NatRule,
+    NatRuleValue,
 )
 
 __all__ = (
@@ -67,6 +73,12 @@ __all__ = (
     'NestedFirewallObjectSerializer',
     'NestedFirewallPolicySerializer',
     'NestedFirewallRuleSerializer',
+    'NatPolicyAssignmentSerializer',
+    'NatPolicySerializer',
+    'NatRuleSerializer',
+    'NatRuleValueSerializer',
+    'NestedNatPolicySerializer',
+    'NestedNatRuleSerializer',
 )
 
 
@@ -79,12 +91,14 @@ class FirewallRoleSerializer(OrganizationalModelSerializer):
     object_count = RelatedObjectCountField('firewall_objects')
     group_count = RelatedObjectCountField('firewall_groups')
     policy_count = RelatedObjectCountField('firewall_policies')
+    nat_policy_count = RelatedObjectCountField('nat_policies')
 
     class Meta:
         model = FirewallRole
         fields = [
             'id', 'url', 'display_url', 'display', 'name', 'slug', 'color', 'description', 'owner', 'comments',
             'tags', 'custom_fields', 'created', 'last_updated', 'object_count', 'group_count', 'policy_count',
+            'nat_policy_count',
         ]
         brief_fields = ('id', 'url', 'display', 'name', 'slug', 'color', 'description')
 
@@ -120,6 +134,20 @@ class NestedFirewallRuleSerializer(WritableNestedSerializer):
     class Meta:
         model = FirewallRule
         fields = ['id', 'url', 'display_url', 'display', 'name', 'position', 'description']
+
+
+class NestedNatPolicySerializer(WritableNestedSerializer):
+
+    class Meta:
+        model = NatPolicy
+        fields = ['id', 'url', 'display_url', 'display', 'name', 'description']
+
+
+class NestedNatRuleSerializer(WritableNestedSerializer):
+
+    class Meta:
+        model = NatRule
+        fields = ['id', 'url', 'display_url', 'display', 'name', 'position', 'type', 'description']
 
 
 #
@@ -349,37 +377,29 @@ RuleValueSerializerFields = type(
 )
 
 
-class FirewallRuleSerializer(RuleValueSerializerFields, PrimaryModelSerializer):
+class RuleSerializerMixin:
     """
-    A rule with its values. The values of a field are lists of IDs per kind,
-    for example "source_groups": [1, 2], "service_objects": [5]. A list that
-    is given replaces the values of its kind; lists that are not given are
-    kept. "source_any", "destination_any" and "service_any" select "any"
-    explicitly; a field without values and without "any" is refused.
+    A rule (filter or NAT rule) with its values. The values of a field are
+    lists of IDs per kind, for example "source_groups": [1, 2],
+    "service_objects": [5]. A list that is given replaces the values of its
+    kind; lists that are not given are kept. "source_any",
+    "destination_any" and "service_any" select "any" explicitly; a field
+    without values and without "any" is refused.
     """
 
-    policy = NestedFirewallPolicySerializer()
-    direction = ChoiceField(choices=RuleDirectionChoices, required=False)
-    action = ChoiceField(choices=RuleActionChoices, required=False)
-    flags = serializers.ListField(child=ChoiceField(choices=RuleFlagChoices), read_only=True)
-
-    class Meta:
-        model = FirewallRule
-        fields = [
-            'id', 'url', 'display_url', 'display', 'policy', 'position', 'name', 'enabled', 'direction', 'action',
-            'log', 'ipv4', 'ipv6', 'source_any', 'destination_any', 'service_any',
-            *RULE_VALUE_SERIALIZER_FIELDS,
-            'compliant_ufw', 'compliant_nftables', 'flags',
-            'description', 'owner', 'comments', 'tags', 'custom_fields', 'created', 'last_updated',
-        ]
-        brief_fields = ('id', 'url', 'display', 'name', 'position', 'description')
-        read_only_fields = ('compliant_ufw', 'compliant_nftables')
+    # The field of the rule that selects its interface fields, and the
+    # interface fields by its value
+    rule_selector = 'direction'
+    interface_fields_by_selector = INTERFACE_FIELDS_BY_DIRECTION
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
         if 'flags' in data:
             data['flags'] = list(instance.flags or ())
         return data
+
+    def _allowed_fields(self, rule):
+        return (*ANY_FIELDS, *self.interface_fields_by_selector.get(getattr(rule, self.rule_selector), ()))
 
     def _final_values(self, value_lists, data):
         """
@@ -399,24 +419,23 @@ class FirewallRuleSerializer(RuleValueSerializerFields, PrimaryModelSerializer):
                     values.append((value.field, value.member_field, value.member))
         return values
 
-    @staticmethod
-    def _field_errors(rule, values):
+    def _field_errors(self, rule, values):
         """
         {serializer field: error} for fields that are "any" and have values
-        (or neither), and values of interface fields the direction of the
-        rule does not have.
+        (or neither), and values of interface fields the rule does not have
+        (by its direction, or its type for NAT rules).
         """
         labels = dict(RuleFieldChoices)
         errors = {}
-        allowed = (*ANY_FIELDS, *INTERFACE_FIELDS_BY_DIRECTION.get(rule.direction, ()))
+        allowed = self._allowed_fields(rule)
         for field, _label in RuleFieldChoices:
             has_values = any(value[0] == field for value in values)
             label = str(labels[field]).lower()
             if field not in allowed:
                 if has_values:
-                    errors[f'{field}_interfaces'] = _(
-                        'A rule of the direction {direction} has no {field}: remove its values.'
-                    ).format(direction=rule.get_direction_display().lower(), field=label)
+                    errors[f'{field}_interfaces'] = _('{message} Remove its values.').format(
+                        message=rule.no_interface_field_message(labels[field])
+                    )
             elif field in ANY_FIELDS and rule.is_any(field) and has_values:
                 errors[f'{field}_any'] = _('Select values or "any" for the {field}, not both.').format(field=label)
             elif field in ANY_FIELDS and not rule.is_any(field) and not has_values:
@@ -433,9 +452,10 @@ class FirewallRuleSerializer(RuleValueSerializerFields, PrimaryModelSerializer):
         data = super().validate(data)
 
         # The rule as it will be saved (concrete fields only: tags and custom fields do not matter here)
-        concrete = {field.name for field in FirewallRule._meta.concrete_fields}
+        model = self.Meta.model
+        concrete = {field.name for field in model._meta.concrete_fields}
         attrs = {name: value for name, value in data.items() if name in concrete}
-        rule = self.instance if self.instance is not None else FirewallRule(**attrs)
+        rule = self.instance if self.instance is not None else model(**attrs)
         if self.instance is not None:
             for name, value in attrs.items():
                 setattr(rule, name, value)
@@ -454,6 +474,7 @@ class FirewallRuleSerializer(RuleValueSerializerFields, PrimaryModelSerializer):
         return data
 
     def _save_values(self, rule):
+        value_model = rule.values.model
         for name, members in getattr(self, '_value_lists', {}).items():
             field, member_field, _queryset, _serializer = RULE_VALUE_SERIALIZER_FIELDS[name]
             existing = {
@@ -466,12 +487,11 @@ class FirewallRuleSerializer(RuleValueSerializerFields, PrimaryModelSerializer):
                     value.delete()
             for pk, member in wanted.items():
                 if pk not in existing:
-                    value = FirewallRuleValue(rule=rule, field=field, **{member_field: member})
+                    value = value_model(rule=rule, field=field, **{member_field: member})
                     value.full_clean()
                     value.save()
-        # Values of interface fields the direction no longer has
-        allowed = (*ANY_FIELDS, *INTERFACE_FIELDS_BY_DIRECTION.get(rule.direction, ()))
-        for value in rule.values.exclude(field__in=allowed):
+        # Values of interface fields the rule no longer has
+        for value in rule.values.exclude(field__in=self._allowed_fields(rule)):
             value.delete()
 
     def create(self, validated_data):
@@ -483,6 +503,29 @@ class FirewallRuleSerializer(RuleValueSerializerFields, PrimaryModelSerializer):
         instance = super().update(instance, validated_data)
         self._save_values(instance)
         return instance
+
+
+class FirewallRuleSerializer(RuleSerializerMixin, RuleValueSerializerFields, PrimaryModelSerializer):
+    """
+    A rule with its values (see RuleSerializerMixin).
+    """
+
+    policy = NestedFirewallPolicySerializer()
+    direction = ChoiceField(choices=RuleDirectionChoices, required=False)
+    action = ChoiceField(choices=RuleActionChoices, required=False)
+    flags = serializers.ListField(child=ChoiceField(choices=RuleFlagChoices), read_only=True)
+
+    class Meta:
+        model = FirewallRule
+        fields = [
+            'id', 'url', 'display_url', 'display', 'policy', 'position', 'name', 'enabled', 'direction', 'action',
+            'log', 'ipv4', 'ipv6', 'source_any', 'destination_any', 'service_any',
+            *RULE_VALUE_SERIALIZER_FIELDS,
+            'compliant_ufw', 'compliant_nftables', 'flags',
+            'description', 'owner', 'comments', 'tags', 'custom_fields', 'created', 'last_updated',
+        ]
+        brief_fields = ('id', 'url', 'display', 'name', 'position', 'description')
+        read_only_fields = ('compliant_ufw', 'compliant_nftables')
 
 
 class FirewallRuleValueSerializer(ChangeLogMessageSerializer, ValidatedModelSerializer):
@@ -509,6 +552,102 @@ class FirewallPolicyAssignmentSerializer(NetBoxModelSerializer):
 
     class Meta:
         model = FirewallPolicyAssignment
+        fields = [
+            'id', 'url', 'display', 'policy', 'target', 'target_group', 'weight',
+            'tags', 'custom_fields', 'created', 'last_updated',
+        ]
+        brief_fields = ('id', 'url', 'display', 'policy', 'target', 'target_group', 'weight')
+
+
+#
+# NAT
+#
+
+
+class NatPolicySerializer(PrimaryModelSerializer):
+    role = FirewallRoleSerializer(nested=True, required=False, allow_null=True)
+    flags = serializers.ListField(child=ChoiceField(choices=RuleFlagChoices), read_only=True)
+    pending = serializers.BooleanField(read_only=True)
+    rule_count = RelatedObjectCountField('rules')
+    assignment_count = RelatedObjectCountField('assignments')
+
+    class Meta:
+        model = NatPolicy
+        fields = [
+            'id', 'url', 'display_url', 'display', 'name', 'role',
+            'compliant_nftables', 'flags', 'content_hash', 'revision_hash', 'recalculated', 'pending',
+            'description', 'owner', 'comments', 'tags', 'custom_fields', 'created', 'last_updated',
+            'rule_count', 'assignment_count',
+        ]
+        brief_fields = ('id', 'url', 'display', 'name', 'description')
+        read_only_fields = ('compliant_nftables', 'content_hash', 'revision_hash', 'recalculated')
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if 'flags' in data:
+            data['flags'] = list(instance.flags or ())
+        return data
+
+
+class NatRuleSerializer(RuleSerializerMixin, RuleValueSerializerFields, PrimaryModelSerializer):
+    """
+    A NAT rule with its values (see RuleSerializerMixin). The type selects
+    the interface field: in_interface for DNAT and redirect, out_interface
+    for masquerade and SNAT. What the type does not use is cleared: the
+    translated address of masquerade and redirect, the port of masquerade.
+    For SNAT and DNAT, ipv4 and ipv6 follow the translated address.
+    """
+
+    rule_selector = 'type'
+    interface_fields_by_selector = INTERFACE_FIELDS_BY_NAT_TYPE
+
+    policy = NestedNatPolicySerializer()
+    type = ChoiceField(choices=NatTypeChoices, required=False)
+    translated_address = NestedFirewallObjectSerializer(required=False, allow_null=True)
+    translated_ip_address = IPAddressSerializer(nested=True, required=False, allow_null=True)
+    translation = serializers.CharField(source='get_translation_display', read_only=True)
+    flags = serializers.ListField(child=ChoiceField(choices=RuleFlagChoices), read_only=True)
+
+    class Meta:
+        model = NatRule
+        fields = [
+            'id', 'url', 'display_url', 'display', 'policy', 'position', 'name', 'enabled', 'type',
+            'translated_address', 'translated_ip_address', 'translated_port', 'translation', 'allow_forward',
+            'log', 'ipv4', 'ipv6', 'source_any', 'destination_any', 'service_any',
+            *RULE_VALUE_SERIALIZER_FIELDS,
+            'compliant_nftables', 'flags',
+            'description', 'owner', 'comments', 'tags', 'custom_fields', 'created', 'last_updated',
+        ]
+        brief_fields = ('id', 'url', 'display', 'name', 'position', 'type', 'description')
+        read_only_fields = ('compliant_nftables',)
+        # NatRule.clean() clears what the type does not use and sets the IP version of SNAT and DNAT
+        model_clean_fields = ('translated_address', 'translated_ip_address', 'translated_port', 'ipv4', 'ipv6')
+
+
+class NatRuleValueSerializer(ChangeLogMessageSerializer, ValidatedModelSerializer):
+    rule = NestedNatRuleSerializer()
+    field = ChoiceField(choices=RuleFieldChoices)
+    member_object = NestedFirewallObjectSerializer(required=False, allow_null=True)
+    member_group = NestedFirewallGroupSerializer(required=False, allow_null=True)
+    interface = InterfaceSerializer(nested=True, required=False, allow_null=True)
+    vm_interface = VMInterfaceSerializer(nested=True, required=False, allow_null=True)
+
+    class Meta:
+        model = NatRuleValue
+        fields = [
+            'id', 'url', 'display', 'rule', 'field', 'member_object', 'member_group', 'interface', 'vm_interface',
+            'created', 'last_updated',
+        ]
+        brief_fields = ('id', 'url', 'display', 'rule', 'field')
+
+
+class NatPolicyAssignmentSerializer(NetBoxModelSerializer):
+    policy = NestedNatPolicySerializer()
+    target = NestedFirewallObjectSerializer(required=False, allow_null=True)
+    target_group = NestedFirewallGroupSerializer(required=False, allow_null=True)
+
+    class Meta:
+        model = NatPolicyAssignment
         fields = [
             'id', 'url', 'display', 'policy', 'target', 'target_group', 'weight',
             'tags', 'custom_fields', 'created', 'last_updated',

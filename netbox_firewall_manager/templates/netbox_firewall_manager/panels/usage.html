@@ -27,7 +27,25 @@
         <span class="badge text-bg-secondary">{% trans "Policy" %} ({{ assignment.weight }})</span>
       </a>
     {% endfor %}
-    {% if not usage_groups and not usage_targets and not usage_rules and not usage_assignments %}
+    {% for rule in usage_nat_rules %}
+      <a href="{{ rule.get_absolute_url }}" class="list-group-item list-group-item-action d-flex justify-content-between">
+        <span>{{ rule }}</span>
+        <span class="badge text-bg-secondary">{% trans "NAT rule" %}</span>
+      </a>
+    {% endfor %}
+    {% for rule in usage_nat_translations %}
+      <a href="{{ rule.get_absolute_url }}" class="list-group-item list-group-item-action d-flex justify-content-between">
+        <span>{{ rule }}</span>
+        <span class="badge text-bg-secondary">{% trans "NAT translation" %}</span>
+      </a>
+    {% endfor %}
+    {% for assignment in usage_nat_assignments %}
+      <a href="{{ assignment.policy.get_absolute_url }}" class="list-group-item list-group-item-action d-flex justify-content-between">
+        <span>{{ assignment.policy }}</span>
+        <span class="badge text-bg-secondary">{% trans "NAT policy" %} ({{ assignment.weight }})</span>
+      </a>
+    {% endfor %}
+    {% if not is_listed %}
       <span class="list-group-item text-muted">{% trans "None" %}</span>
     {% endif %}
   </ul>

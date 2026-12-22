@@ -6,6 +6,8 @@ from .models import (
     FirewallPolicy,
     FirewallRole,
     FirewallRule,
+    NatPolicy,
+    NatRule,
 )
 
 
@@ -62,10 +64,32 @@ class FirewallRuleIndex(SearchIndex):
     display_attrs = ('policy', 'direction', 'action', 'description')
 
 
+class NatPolicyIndex(SearchIndex):
+    model = NatPolicy
+    fields = (
+        ('name', 100),
+        ('description', 500),
+        ('comments', 5000),
+    )
+    display_attrs = ('role', 'description')
+
+
+class NatRuleIndex(SearchIndex):
+    model = NatRule
+    fields = (
+        ('name', 100),
+        ('description', 500),
+        ('comments', 5000),
+    )
+    display_attrs = ('policy', 'type', 'description')
+
+
 indexes = [
     FirewallRoleIndex,
     FirewallObjectIndex,
     FirewallGroupIndex,
     FirewallPolicyIndex,
     FirewallRuleIndex,
+    NatPolicyIndex,
+    NatRuleIndex,
 ]

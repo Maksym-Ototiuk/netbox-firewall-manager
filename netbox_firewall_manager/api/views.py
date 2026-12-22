@@ -12,6 +12,10 @@ from .serializers import (
     FirewallRoleSerializer,
     FirewallRuleSerializer,
     FirewallRuleValueSerializer,
+    NatPolicyAssignmentSerializer,
+    NatPolicySerializer,
+    NatRuleSerializer,
+    NatRuleValueSerializer,
 )
 
 __all__ = (
@@ -24,6 +28,10 @@ __all__ = (
     'FirewallRoleViewSet',
     'FirewallRuleValueViewSet',
     'FirewallRuleViewSet',
+    'NatPolicyAssignmentViewSet',
+    'NatPolicyViewSet',
+    'NatRuleValueViewSet',
+    'NatRuleViewSet',
 )
 
 
@@ -85,3 +93,35 @@ class FirewallPolicyAssignmentViewSet(NetBoxModelViewSet):
     queryset = models.FirewallPolicyAssignment.objects.select_related('policy')
     serializer_class = FirewallPolicyAssignmentSerializer
     filterset_class = filtersets.FirewallPolicyAssignmentFilterSet
+
+
+class NatPolicyViewSet(NetBoxModelViewSet):
+    queryset = models.NatPolicy.objects.all()
+    serializer_class = NatPolicySerializer
+    filterset_class = filtersets.NatPolicyFilterSet
+
+
+class NatRuleViewSet(NetBoxModelViewSet):
+    # The values are read by the value fields of the serializer, also in brief mode (display needs the policy)
+    queryset = models.NatRule.objects.select_related(
+        'policy', 'translated_address', 'translated_ip_address'
+    ).prefetch_related(
+        'values__member_object',
+        'values__member_group',
+        'values__interface',
+        'values__vm_interface',
+    )
+    serializer_class = NatRuleSerializer
+    filterset_class = filtersets.NatRuleFilterSet
+
+
+class NatRuleValueViewSet(NetBoxModelViewSet):
+    queryset = models.NatRuleValue.objects.select_related('rule__policy')
+    serializer_class = NatRuleValueSerializer
+    filterset_class = filtersets.NatRuleValueFilterSet
+
+
+class NatPolicyAssignmentViewSet(NetBoxModelViewSet):
+    queryset = models.NatPolicyAssignment.objects.select_related('policy')
+    serializer_class = NatPolicyAssignmentSerializer
+    filterset_class = filtersets.NatPolicyAssignmentFilterSet

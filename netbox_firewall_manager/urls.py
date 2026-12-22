@@ -25,6 +25,18 @@ urlpatterns = (
         'assignments/<int:pk>/',
         include(get_model_urls('netbox_firewall_manager', 'firewallpolicyassignment')),
     ),
+    path('nat-policies/', include(get_model_urls('netbox_firewall_manager', 'natpolicy', detail=False))),
+    path('nat-policies/<int:pk>/', include(get_model_urls('netbox_firewall_manager', 'natpolicy'))),
+    path('nat-rules/', include(get_model_urls('netbox_firewall_manager', 'natrule', detail=False))),
+    path('nat-rules/<int:pk>/', include(get_model_urls('netbox_firewall_manager', 'natrule'))),
+    path(
+        'nat-assignments/',
+        include(get_model_urls('netbox_firewall_manager', 'natpolicyassignment', detail=False)),
+    ),
+    path(
+        'nat-assignments/<int:pk>/',
+        include(get_model_urls('netbox_firewall_manager', 'natpolicyassignment')),
+    ),
     path('access-methods/', include(get_model_urls('netbox_firewall_manager', 'accessmethod', detail=False))),
     path('access-methods/<int:pk>/', include(get_model_urls('netbox_firewall_manager', 'accessmethod'))),
 )

@@ -54,6 +54,15 @@ menu = PluginMenu(
             ),
         ),
         (
+            # NAT: nftables targets only
+            _('NAT Policies'),
+            (
+                _item('natpolicy', _('NAT Policies')),
+                _item('natrule', _('NAT Rules')),
+                _item('natpolicyassignment', _('NAT Assignments')),
+            ),
+        ),
+        (
             _('Access'),
             (
                 # Every user manages their own access methods: no permission

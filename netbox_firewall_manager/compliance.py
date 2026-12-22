@@ -12,6 +12,7 @@ from .choices import GroupTypeChoices, TechnologyChoices
 __all__ = (
     'COMPLIANCE_CRITERIA',
     'COMPLIANCE_FIELDS',
+    'NAT_COMPLIANCE_CRITERIA',
     'POLICY_COMPLIANCE_CRITERIA',
     'UFW_IP_PROTOCOLS',
     'compliance_rows',
@@ -96,21 +97,32 @@ POLICY_COMPLIANCE_CRITERIA = {
     ),
 }
 
+NAT_COMPLIANCE_CRITERIA = {
+    TechnologyChoices.TECHNOLOGY_NFTABLES: _(
+        'Compliant when the enabled NAT rules that translate the port have a service of TCP or UDP ports only, '
+        'and the translated address of SNAT and DNAT rules has an IP address. NAT policies are installed on '
+        'nftables targets only.'
+    ),
+}
+
 
 def policy_compliance_rows(obj):
     """
-    One row per technology for the compliance panel of a policy or rule:
-    label, compliant (bool), the criteria and whether the policy is written
-    for the technology (required).
+    One row per technology for the compliance panel of a policy or rule (or
+    a NAT policy or NAT rule: nftables only): label, compliant (bool), the
+    criteria and whether the policy is written for the technology
+    (required).
     """
     technologies = obj.technologies if hasattr(obj, 'technologies') else obj.policy.technologies
+    criteria = NAT_COMPLIANCE_CRITERIA if getattr(obj, 'is_nat', False) else POLICY_COMPLIANCE_CRITERIA
+    labels = dict(TechnologyChoices)
     return [
         {
             'technology': value,
-            'label': label,
+            'label': labels[value],
             'compliant': obj.is_compliant_with(value),
-            'criteria': POLICY_COMPLIANCE_CRITERIA.get(value, ''),
+            'criteria': criteria.get(value, ''),
             'required': value in (technologies or ()),
         }
-        for value, label in TechnologyChoices
+        for value in obj.COMPLIANCE_TECHNOLOGIES
     ]

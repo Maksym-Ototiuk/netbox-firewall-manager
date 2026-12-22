@@ -12,5 +12,12 @@
   "firewallrole:list_objects_with_permission": 16,
   "firewallrule:api_list_objects": 14,
   "firewallrule:list_objects_with_permission": 18,
-  "firewallrulevalue:api_list_objects": 10
+  "firewallrulevalue:api_list_objects": 10,
+  "natpolicy:api_list_objects": 12,
+  "natpolicy:list_objects_with_permission": 16,
+  "natpolicyassignment:api_list_objects": 13,
+  "natpolicyassignment:list_objects_with_permission": 16,
+  "natrule:api_list_objects": 14,
+  "natrule:list_objects_with_permission": 18,
+  "natrulevalue:api_list_objects": 10
 }
