@@ -6,11 +6,12 @@ with **UFW** or **nftables**, deployed with the Ansible roles
 [ansible-role-ufw](https://github.com/Maksym-Ototiuk/ansible-role-ufw) and
 [ansible-role-nft](https://github.com/Maksym-Ototiuk/ansible-role-nft).
 
-> **Status: alpha.** Version 0.3.0 contains the building blocks of policies:
-> **objects, groups and personal access methods**. Policies, rules,
-> rendering and deployment are planned (see [TODO](#todo)). Until version 1.0
-> the database schema can change without a migration path, see
-> [Upgrading](#upgrading-before-10).
+> **Status: alpha.** The plugin keeps **objects, groups, personal access
+> methods and policies** with their rules and assignments, and checks what
+> each firewall can express. Rendering the firewall configuration and
+> deployment are planned (see [TODO](#todo)): nothing is installed on the
+> targets yet. Until version 1.0 the database schema can change without a
+> migration path, see [Upgrading](#upgrading-before-10).
 
 ## What problems it solves
 
@@ -28,17 +29,23 @@ of FortiManager or Check Point:
 - **targets**, the servers whose firewall is managed;
 - **groups** of these objects and of NetBox objects, which can be nested.
 
+**Policies** are ordered lists of rules built from these objects and groups,
+assigned to targets and target groups. One policy can be written for several
+firewalls at once (for example UFW and nftables) and installed on targets of
+each of them.
+
 Each user keeps their own **access methods** (SSH keys, API tokens) for the
 targets, encrypted and hidden from everybody else, administrators included.
 
-For every group the plugin shows whether each firewall technology can
-express it (**compliance**), which values are duplicated, and what the group
-resolves to.
+For every group and policy the plugin shows whether each firewall technology
+can express it (**compliance**); for groups also which values are
+duplicated and what the group resolves to; for policies which rules would
+not be installed and why.
 
 ## Features
 
 - Menu **Firewall Manager (beta)** with the sections *Objects & Groups*,
-  *Access* and *Settings*.
+  *Policies*, *Access* and *Settings*.
 - Address objects: host, network, range and IPv4 wildcard (non-contiguous
   mask), IPv4 and IPv6.
 - Service objects: TCP, UDP or TCP/UDP with one list of ports, ICMP and
@@ -61,8 +68,22 @@ resolves to.
 - Automatic compliance with UFW and nftables, duplicate detection and a
   content hash, recalculated when a member changes, including changes of
   NetBox objects (for example an IP address moved to another interface).
-- Roles with colors for objects and groups.
-- Filters for compliance, duplicates and unused objects and groups.
+- Policies for one or more firewalls, with ordered rules: direction
+  (inbound, outbound, forwarded), action (allow, deny, reject), logging,
+  IPv4 / IPv6 switches, explicit *any*, several objects and groups per
+  field, interface objects, interface groups and NetBox interfaces.
+- Rules that can be disabled; rules that a firewall of the policy cannot
+  express cannot be enabled.
+- Assignments of policies to targets and target groups, stacked by weight.
+- Highlighted rules that would not be installed (empty groups, IP versions
+  filtered out) and warnings about NetBox interfaces of other devices, which
+  each user can hide for themselves.
+- A content hash per policy, recalculated when anything it uses changes,
+  including NetBox objects; *Recalculate now*, and on group pages the number
+  of policies that wait for recalculation.
+- Roles with colors for objects, groups and policies.
+- Filters for compliance, duplicates and unused objects and groups, and for
+  policies by group, object, target and pending recalculation.
 - Bulk import, export, edit and delete; global search; REST API and GraphQL.
 - Access methods: personal SSH keys and API tokens, encrypted at rest, and
   the choice of the SSH key per target.
@@ -108,7 +129,7 @@ ID.
 **Interface objects** give the interface of rules (`in on wg0` in UFW,
 `iifname` / `oifname` in nftables) for interfaces that are not in NetBox.
 An interface of a NetBox device or virtual machine needs no object: put it
-into an interface group, or (planned) directly into a rule. The name is
+into an interface group, or directly into a rule. The name is
 any text of 1 to 64 characters, as the name of a NetBox interface, for
 example `wg0`, `port1` or `GigabitEthernet0/1`. The plugin does not check
 that the device accepts the name (Linux: up to 15 characters, without
@@ -151,10 +172,10 @@ Go to *Firewall Manager (beta) → Groups* and click *Add*. A group has a type:
 - **Target group**: targets and target groups.
 - **Interface group**: interface objects, interface groups, and NetBox
   interfaces and VM interfaces. A NetBox interface stands for the interface
-  itself here (in an address group, for its IP addresses); a policy will
-  apply it only on the target of its device or virtual machine, so one group
-  can hold, for example, the uplinks of several servers. Renaming or moving
-  an interface recalculates the group.
+  itself here (in an address group, for its IP addresses); a policy applies
+  it only on the target of its device or virtual machine, so one group can
+  hold, for example, the uplinks of several servers. Renaming or moving an
+  interface recalculates the group and the policies that use it.
 
 NetBox objects that are members of a group cannot be deleted: IP addresses,
 prefixes, interfaces, VM interfaces, devices and virtual machines. NetBox
@@ -199,8 +220,13 @@ example *2 values, 27 excluded*. The rules of policies will apply them.
 The row *Duplicates* tells whether the group contains a value more than
 once: *None*, or an orange row that lists the values in its tooltip. In the
 group list, the column *Duplicates* marks such groups in orange. A note also
-tells when an object or group is not used in any group; both can be found
-with the list filters.
+tells when an object or group is not used anywhere (in no group, rule or
+policy assignment, and for a host not as the address of a target); both can
+be found with the list filters. The panel *Used in* lists the groups, rules
+and assignments that use it.
+
+When a change of the group made policies wait for recalculation, the group
+page says how many, with a link to the list of these policies.
 
 ### The group *Internet*
 
@@ -222,6 +248,137 @@ group and the objects are ordinary objects: change or delete them as you
 like; they are not created again. Because the group uses *except*, it is
 compliant with nftables only. The setting `create_default_objects` turns
 this off.
+
+### Policies
+
+Go to *Firewall Manager (beta) → Policies* and click *Add*. A policy has a
+name, an optional role, and the **firewalls** it is written for: UFW,
+nftables or both.
+
+- The enabled rules of the policy must be compliant with **all** its
+  firewalls.
+- The policy can be assigned to targets of **any** of its firewalls.
+
+So one policy written for UFW and nftables is installed on the targets of
+both. Adding a firewall to a policy disables its rules that the new firewall
+cannot express (the page says which); removing a firewall is refused while
+the policy is assigned directly to a target that uses it. nftables can
+express everything UFW can.
+
+The policy page shows:
+
+- on the left, the attributes and the compliance with UFW and nftables
+  (required for the firewalls of the policy, informative for the others);
+- on the right, the **assignments** (targets and target groups, with their
+  weight, and the targets they resolve to) and the **warnings**;
+- at the bottom, the **rules** in their order, with their values and flags.
+
+Rules that would not be installed are red, rules with warnings orange; the
+tooltip of the row says why.
+
+There is no default rule and no default policy: the plugin installs only
+the rules of the policies assigned to a target. The default policies of the
+firewall itself (what UFW or nftables do with traffic that no rule matches)
+are not changed.
+
+### Rules
+
+Add rules on the policy page (*Add rule*) or under *Firewall Manager (beta) →
+Rules*. Rules are evaluated in the order of their **position**; the first
+rule that matches decides. A rule without a position goes after the last
+one (positions step by 10, so a rule can be put in between later).
+
+| Field       | Values |
+| ----------- | ------ |
+| Direction   | *Inbound* (to the target), *Outbound* (from the target) or *Forwarded* (through the target) |
+| Action      | *Allow*, *Deny* (drop) or *Reject* |
+| Log         | log the packets the rule matches |
+| IPv4, IPv6  | install the rule for IPv4, IPv6 or both |
+| Source      | *any*, or address objects and address groups |
+| Destination | *any*, or address objects and address groups |
+| Service     | *any*, or service objects and service groups |
+| Incoming interface | inbound and forwarded rules: interface objects, interface groups, NetBox interfaces and VM interfaces |
+| Outgoing interface | outbound and forwarded rules, as the incoming interface |
+
+Each field takes several values. **"Any" is explicit**: tick *Any* for the
+source, the destination or the service, or select values; a field with
+neither is refused. An empty group never means *any*: a rule whose field
+resolves to nothing (for example an empty group) is not installed, and it
+is shown in red. The interface fields are different: without values the
+rule matches any interface.
+
+The IPv4 / IPv6 switches of the rule filter the addresses of the source and
+the destination, together with the switches of the groups. A rule is not
+installed when nothing is left: all addresses of a field are of a disabled
+IP version, or the source, the destination and the service have no IP
+version in common (for example an IPv4 source with an ICMPv6 service).
+
+A **NetBox interface** in a rule applies only on the target of its device or
+virtual machine; on other targets the plugin skips it. When a rule keeps no
+interface on a target, it is ignored there. The policy page warns about
+both. Each user can hide such a warning for themselves (*Don't show
+again*); other users still see it, and a new conflict (another interface,
+another target) shows it again. Hidden warnings are listed under the
+warnings, with *Show again*. An interface object (a name) applies on every
+target.
+
+A **disabled** rule is kept but not installed, and it may contain what the
+firewalls of the policy cannot express. Rules that are not compliant with a
+firewall of their policy cannot be enabled.
+
+The **flags** of a rule mark what it contains: *any*, *wildcard*, *range*,
+*except*, *ICMP*, *IP protocol* (other than ESP, AH, GRE, IGMP and IPv6),
+*NetBox interface*, and the problems *empty* and *filtered*. The flags of
+the enabled rules are also the flags of the policy; the lists of policies
+and rules can be filtered by flag.
+
+Objects, groups and NetBox interfaces used in rules cannot be deleted, as
+members of groups; nor can the device or virtual machine of such an
+interface.
+
+In CSV import, the values of a field are given by ID (objects, NetBox
+interfaces) or by name (groups), separated by commas, in the columns
+`<field>_objects`, `<field>_groups`, `<field>_interfaces` and
+`<field>_vm_interfaces`, for example `destination_groups` or
+`in_interface_interfaces`. When an import updates rules, the fields without
+columns keep their values; values given without the column `<field>_any`
+make the field not *any*.
+
+### Assignments
+
+Assign a policy on its page (*Assign*), on the page of a target, or under
+*Firewall Manager (beta) → Assignments*. An assignment links a policy to a
+**target** or a **target group** (nested groups included), with a
+**weight** from 1 to 65535 (default 1000).
+
+Several policies on a target are **stacked by weight**: the rules of the
+policy with the lowest weight come first. A target that gets the same policy
+more than once (directly and through groups) keeps the lowest weight. The
+page of a target lists its policies in this order.
+
+A policy can be assigned directly only to targets of its firewalls. A
+target group can contain targets of other firewalls: the policy is not
+installed on them, and the policy page and the target page say so.
+
+Targets and target groups with assignments cannot be deleted; delete the
+assignments first.
+
+### Recalculation
+
+The plugin calculates for every policy and rule the compliance, the flags
+and a **content hash** of the enabled rules: what they resolve to, and the
+firewalls of the policy. They are recalculated after every change of the
+policy, its rules, and everything they use: groups (nested groups
+included), objects and NetBox objects, for example an IP address moved to
+another interface or a renamed interface.
+
+The **revision hash** is the content hash at the last recalculation. A
+policy whose content changed since then **waits for recalculation**: the
+policy page says so, the list of policies has a column and a filter for it,
+and the page of a group tells how many policies that use the group wait.
+*Recalculate now* on the policy page (permission to change the policy)
+takes the current content as the new revision. Rendering the configuration
+of the targets from it is planned.
 
 ### Access methods
 
@@ -275,6 +432,13 @@ that key, or use the panel *My access method* on the page of a target
 Nested groups count: a group is compliant only if everything it resolves to
 is compliant.
 
+A rule is compliant with UFW when its values contain no wildcard addresses,
+no address ranges, no excluded members (*except*), no ICMP and no IP
+protocols other than ESP, AH, GRE, IGMP and IPv6; a policy, when all its
+enabled rules are. Rules are always compliant with nftables. The compliance
+of target groups does not matter for policies: the firewalls of the policy
+decide on which targets it is installed.
+
 ## Limitations
 
 - Duplicates are exact values only; overlapping networks are not detected
@@ -287,10 +451,12 @@ is compliant.
 - Interface names are not checked against the rules of the device (for
   Linux: up to 15 characters, without spaces, `/` or `:`); wildcards
   (`veth*`) are not supported.
-- Groups are recalculated in the request that changes them. Very large group
-  hierarchies can make such requests slower.
-- No policies, rules or deployment yet: access methods are stored, but not
-  used yet.
+- Groups and policies are recalculated in the request that changes them.
+  Very large group hierarchies and policies can make such requests slower.
+- Nothing is rendered or deployed yet: policies are calculated, but not
+  installed on the targets, and access methods are stored, but not used.
+- Rules have no NAT, no rate limits (UFW `limit`) and no connection state
+  options; the firewalls' own default policies are not managed.
 - Access methods have no REST API and no GraphQL: secrets are entered in the
   web interface only.
 
@@ -421,20 +587,47 @@ then remove the old key from `previous_encryption_keys`.
 
 REST API endpoints, under `/api/plugins/firewall-manager/`:
 
-| Endpoint          | Objects                    |
-| ----------------- | -------------------------- |
-| `roles/`          | roles                      |
-| `objects/`        | address, service, target and interface objects |
-| `groups/`         | groups                     |
-| `group-members/`  | members of groups          |
+| Endpoint              | Objects                    |
+| --------------------- | -------------------------- |
+| `roles/`              | roles                      |
+| `objects/`            | address, service, target and interface objects |
+| `groups/`             | groups                     |
+| `group-members/`      | members of groups          |
+| `policies/`           | policies                   |
+| `rules/`              | rules with their values    |
+| `rule-values/`        | values of rules, one by one |
+| `policy-assignments/` | assignments of policies    |
 
 Port lists are written as lists of inclusive ranges, like VLAN ID ranges in
 NetBox: `"ports": [[80, 80], [8000, 8100]]`. The calculated fields of
 groups (`compliant_ufw`, `compliant_nftables`, `has_duplicates`,
-`content_hash`) are read-only.
+`content_hash`) and of policies and rules (`compliant_ufw`,
+`compliant_nftables`, `flags`, `content_hash`, `revision_hash`,
+`recalculated`, `pending`) are read-only.
+
+The firewalls of a policy are a list: `"technologies": ["ufw", "nftables"]`.
+The values of a rule are lists of IDs per field and kind, named as the CSV
+columns, for example:
+
+```json
+{
+  "policy": 1,
+  "direction": "in",
+  "action": "allow",
+  "source_any": true,
+  "destination_groups": [4],
+  "service_objects": [7, 8],
+  "in_interface_interfaces": [12]
+}
+```
+
+A list that is given replaces the values of its kind; lists that are not
+given are kept. They are read as nested objects.
 
 GraphQL query fields: `firewall_role`, `firewall_object`, `firewall_group`,
-`firewall_group_member` and their `_list` variants.
+`firewall_group_member`, `firewall_policy`, `firewall_rule`,
+`firewall_rule_value`, `firewall_policy_assignment` and their `_list`
+variants.
 
 Access methods are not available in the REST API and GraphQL.
 
@@ -480,18 +673,15 @@ section.
 
 Planned work, in this order:
 
-1. **Policies and rules**: policies assigned to targets and target groups,
-   stacked by weight, with a compliance type, rules that can be disabled,
-   IPv4 / IPv6 switches per rule, and a note on groups with the number of
-   policies that wait for recalculation.
-2. **Rendering**: variables for the UFW and nftables roles, a revision hash
-   (installed and current), recalculation after changes and on a schedule.
-3. **Deployment** with Ansible from the NetBox server, in queues and workers
+1. **Rendering**: variables for the UFW and nftables roles from the policies
+   of each target, the revision of each target (installed and current),
+   recalculation after changes and on a schedule.
+2. **Deployment** with Ansible from the NetBox server, in queues and workers
    of its own, each run isolated (own ssh-agent, own connection and data
    directories), with the access method of the user who deploys; the
    passphrase of the SSH key is asked for at deployment and never stored.
-4. Best practices document.
-5. Import of group members; detection of overlapping networks; NetBox IP
+3. Best practices document.
+4. Import of group members; detection of overlapping networks; NetBox IP
    ranges, NetBox services and FQDNs as members.
 
 ## Roadmap

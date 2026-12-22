@@ -1,0 +1,36 @@
+{% extends "ui/panels/_base.html" %}
+{% load i18n %}
+
+{% block panel_content %}
+  <table class="table table-hover attr-table">
+    {% for field in fields %}
+      <tr>
+        <th scope="row">{{ field.label }}</th>
+        <td>
+          {% if field.any %}
+            <span class="badge text-bg-yellow">{% trans "any" %}</span>
+          {% else %}
+            {% for value in field.values %}
+              <div>
+                <a href="{{ value.obj.get_absolute_url }}">{{ value.label }}</a>
+                <span class="text-muted font-monospace small">
+                  {% if value.is_group %}
+                    {% blocktrans count counter=value.entries|length trimmed %}{{ counter }} value{% plural %}{{ counter }} values{% endblocktrans %}
+                  {% else %}
+                    {% for entry in value.entries|slice:":5" %}{{ entry.label }}{% if not forloop.last %}, {% endif %}{% endfor %}{% if value.entries|length > 5 %}, …{% endif %}
+                  {% endif %}
+                </span>
+              </div>
+            {% empty %}
+              {% if field.field == 'in_interface' or field.field == 'out_interface' %}
+                <span class="text-muted">{% trans "Any interface" %}</span>
+              {% else %}
+                <span class="text-danger">{% trans "No values" %}</span>
+              {% endif %}
+            {% endfor %}
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+  </table>
+{% endblock panel_content %}

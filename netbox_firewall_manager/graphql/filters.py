@@ -7,6 +7,7 @@ from strawberry_django import FilterLookup, StrFilterLookup
 
 from netbox.graphql.filters import (
     ChangeLoggedModelFilter,
+    NetBoxModelFilter,
     OrganizationalModelFilter,
     PrimaryModelFilter,
 )
@@ -17,7 +18,11 @@ __all__ = (
     'FirewallGroupFilter',
     'FirewallGroupMemberFilter',
     'FirewallObjectFilter',
+    'FirewallPolicyAssignmentFilter',
+    'FirewallPolicyFilter',
     'FirewallRoleFilter',
+    'FirewallRuleFilter',
+    'FirewallRuleValueFilter',
 )
 
 IntegerLookup = Annotated['IntegerLookup', strawberry.lazy('netbox.graphql.filter_lookups')]
@@ -84,3 +89,61 @@ class FirewallGroupMemberFilter(ChangeLoggedModelFilter):
     device_id: ID | None = strawberry_django.filter_field()
     virtual_machine_id: ID | None = strawberry_django.filter_field()
     vm_interface_id: ID | None = strawberry_django.filter_field()
+
+
+@strawberry_django.filter_type(models.FirewallPolicy, lookups=True)
+class FirewallPolicyFilter(PrimaryModelFilter):
+    name: StrFilterLookup | None = strawberry_django.filter_field()
+    role: (
+        Annotated['FirewallRoleFilter', strawberry.lazy('netbox_firewall_manager.graphql.filters')] | None
+    ) = strawberry_django.filter_field()
+    role_id: ID | None = strawberry_django.filter_field()
+    compliant_ufw: FilterLookup[bool] | None = strawberry_django.filter_field()
+    compliant_nftables: FilterLookup[bool] | None = strawberry_django.filter_field()
+    content_hash: StrFilterLookup | None = strawberry_django.filter_field()
+    revision_hash: StrFilterLookup | None = strawberry_django.filter_field()
+
+
+@strawberry_django.filter_type(models.FirewallRule, lookups=True)
+class FirewallRuleFilter(PrimaryModelFilter):
+    policy: (
+        Annotated['FirewallPolicyFilter', strawberry.lazy('netbox_firewall_manager.graphql.filters')] | None
+    ) = strawberry_django.filter_field()
+    policy_id: ID | None = strawberry_django.filter_field()
+    position: IntegerLookup | None = strawberry_django.filter_field()
+    name: StrFilterLookup | None = strawberry_django.filter_field()
+    enabled: FilterLookup[bool] | None = strawberry_django.filter_field()
+    direction: StrFilterLookup | None = strawberry_django.filter_field()
+    action: StrFilterLookup | None = strawberry_django.filter_field()
+    log: FilterLookup[bool] | None = strawberry_django.filter_field()
+    ipv4: FilterLookup[bool] | None = strawberry_django.filter_field()
+    ipv6: FilterLookup[bool] | None = strawberry_django.filter_field()
+    source_any: FilterLookup[bool] | None = strawberry_django.filter_field()
+    destination_any: FilterLookup[bool] | None = strawberry_django.filter_field()
+    service_any: FilterLookup[bool] | None = strawberry_django.filter_field()
+    compliant_ufw: FilterLookup[bool] | None = strawberry_django.filter_field()
+    compliant_nftables: FilterLookup[bool] | None = strawberry_django.filter_field()
+
+
+@strawberry_django.filter_type(models.FirewallRuleValue, lookups=True)
+class FirewallRuleValueFilter(ChangeLoggedModelFilter):
+    rule: (
+        Annotated['FirewallRuleFilter', strawberry.lazy('netbox_firewall_manager.graphql.filters')] | None
+    ) = strawberry_django.filter_field()
+    rule_id: ID | None = strawberry_django.filter_field()
+    field: StrFilterLookup | None = strawberry_django.filter_field()
+    member_object_id: ID | None = strawberry_django.filter_field()
+    member_group_id: ID | None = strawberry_django.filter_field()
+    interface_id: ID | None = strawberry_django.filter_field()
+    vm_interface_id: ID | None = strawberry_django.filter_field()
+
+
+@strawberry_django.filter_type(models.FirewallPolicyAssignment, lookups=True)
+class FirewallPolicyAssignmentFilter(NetBoxModelFilter):
+    policy: (
+        Annotated['FirewallPolicyFilter', strawberry.lazy('netbox_firewall_manager.graphql.filters')] | None
+    ) = strawberry_django.filter_field()
+    policy_id: ID | None = strawberry_django.filter_field()
+    target_id: ID | None = strawberry_django.filter_field()
+    target_group_id: ID | None = strawberry_django.filter_field()
+    weight: IntegerLookup | None = strawberry_django.filter_field()

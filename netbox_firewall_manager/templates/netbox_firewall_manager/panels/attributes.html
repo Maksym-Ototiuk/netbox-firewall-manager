@@ -19,7 +19,8 @@
         </th>
         <td class="{{ notice.css }}">
           <span data-bs-toggle="tooltip" title="{{ notice.tooltip }}">
-            {{ notice.text }} <i class="mdi mdi-help-circle-outline" aria-hidden="true"></i>
+            {% if notice.url %}<a href="{{ notice.url }}">{{ notice.text }}</a>{% else %}{{ notice.text }}{% endif %}
+            <i class="mdi mdi-help-circle-outline" aria-hidden="true"></i>
           </span>
         </td>
       </tr>

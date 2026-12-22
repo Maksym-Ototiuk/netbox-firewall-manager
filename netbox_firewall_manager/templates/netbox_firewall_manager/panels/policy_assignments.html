@@ -1,0 +1,58 @@
+{% extends "ui/panels/_base.html" %}
+{% load i18n %}
+
+{% block panel_content %}
+  <table class="table table-hover">
+    <thead>
+      <tr>
+        <th scope="col">{% trans "Assigned to" %}</th>
+        <th scope="col" class="text-end">{% trans "Weight" %}</th>
+        <th scope="col"></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for assignment in assignments %}
+        <tr>
+          <td>
+            <a href="{{ assignment.assigned_object.get_absolute_url }}">{{ assignment.assigned_object }}</a>
+            <span class="badge text-bg-secondary">{% if assignment.target_id %}{% trans "Target" %}{% else %}{% trans "Target group" %}{% endif %}</span>
+          </td>
+          <td class="text-end">{{ assignment.weight }}</td>
+          <td class="text-end text-nowrap">
+            {% if perms.netbox_firewall_manager.change_firewallpolicyassignment %}
+              <a href="{% url 'plugins:netbox_firewall_manager:firewallpolicyassignment_edit' pk=assignment.pk %}?return_url={{ request.path }}" class="btn btn-sm btn-warning" title="{% trans "Edit" %}"><i class="mdi mdi-pencil" aria-hidden="true"></i></a>
+            {% endif %}
+            {% if perms.netbox_firewall_manager.delete_firewallpolicyassignment %}
+              <a href="{% url 'plugins:netbox_firewall_manager:firewallpolicyassignment_delete' pk=assignment.pk %}?return_url={{ request.path }}" class="btn btn-sm btn-danger" title="{% trans "Delete" %}"><i class="mdi mdi-trash-can-outline" aria-hidden="true"></i></a>
+            {% endif %}
+          </td>
+        </tr>
+      {% empty %}
+        <tr>
+          <td colspan="3" class="text-muted">{% trans "Not assigned" %}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if policy_targets %}
+    <div class="card-body py-2 border-top">
+      <div class="text-muted small mb-1">
+        <span data-bs-toggle="tooltip" title="{% trans "All targets that get the policy, target groups expanded. A target that gets it more than once keeps the lowest weight." %}">
+          {% trans "Targets" %} <i class="mdi mdi-help-circle-outline" aria-hidden="true"></i>
+        </span>
+      </div>
+      {% for item in policy_targets %}
+        <div class="d-flex justify-content-between{% if not item.supported %} text-danger{% endif %}">
+          <span>
+            <a href="{{ item.target.get_absolute_url }}">{{ item.target }}</a>
+            <span class="text-muted">{{ item.target.get_technology_display }}</span>
+            {% if not item.supported %}
+              <span data-bs-toggle="tooltip" title="{% trans "The target uses a firewall the policy is not written for: the policy is not installed on it." %}"><i class="mdi mdi-alert" aria-hidden="true"></i> {% trans "skipped" %}</span>
+            {% endif %}
+          </span>
+          <span class="text-muted">{% if item.via %}{% trans "via" %} {{ item.via }}, {% endif %}{{ item.weight }}</span>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endblock panel_content %}

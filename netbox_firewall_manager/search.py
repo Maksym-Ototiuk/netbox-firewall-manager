@@ -1,6 +1,12 @@
 from netbox.search import SearchIndex
 
-from .models import FirewallGroup, FirewallObject, FirewallRole
+from .models import (
+    FirewallGroup,
+    FirewallObject,
+    FirewallPolicy,
+    FirewallRole,
+    FirewallRule,
+)
 
 
 class FirewallRoleIndex(SearchIndex):
@@ -36,8 +42,30 @@ class FirewallGroupIndex(SearchIndex):
     display_attrs = ('type', 'role', 'description')
 
 
+class FirewallPolicyIndex(SearchIndex):
+    model = FirewallPolicy
+    fields = (
+        ('name', 100),
+        ('description', 500),
+        ('comments', 5000),
+    )
+    display_attrs = ('role', 'technologies', 'description')
+
+
+class FirewallRuleIndex(SearchIndex):
+    model = FirewallRule
+    fields = (
+        ('name', 100),
+        ('description', 500),
+        ('comments', 5000),
+    )
+    display_attrs = ('policy', 'direction', 'action', 'description')
+
+
 indexes = [
     FirewallRoleIndex,
     FirewallObjectIndex,
     FirewallGroupIndex,
+    FirewallPolicyIndex,
+    FirewallRuleIndex,
 ]

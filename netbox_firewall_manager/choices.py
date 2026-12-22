@@ -9,6 +9,10 @@ __all__ = (
     'ObjectTypeChoices',
     'PORT_SERVICE_TYPES',
     'PrivilegeEscalationChoices',
+    'RuleActionChoices',
+    'RuleDirectionChoices',
+    'RuleFieldChoices',
+    'RuleFlagChoices',
     'ServiceTypeChoices',
     'TechnologyChoices',
 )
@@ -136,4 +140,83 @@ class PrivilegeEscalationChoices(ChoiceSet):
         (TYPE_SUDO, _('sudo without password')),
         (TYPE_SUDO_PASSWORD, _('sudo with password')),
         (TYPE_ROOT, _('None: the SSH user is root')),
+    ]
+
+
+class RuleDirectionChoices(ChoiceSet):
+    """
+    The traffic a rule filters: to the target itself (nftables chain input),
+    from the target (output) or through it (forward; UFW `route`).
+    """
+
+    DIRECTION_IN = 'in'
+    DIRECTION_OUT = 'out'
+    DIRECTION_FORWARD = 'forward'
+
+    CHOICES = [
+        (DIRECTION_IN, _('Inbound'), 'blue'),
+        (DIRECTION_OUT, _('Outbound'), 'purple'),
+        (DIRECTION_FORWARD, _('Forwarded'), 'orange'),
+    ]
+
+
+class RuleActionChoices(ChoiceSet):
+    ACTION_ALLOW = 'allow'
+    ACTION_DENY = 'deny'
+    ACTION_REJECT = 'reject'
+
+    CHOICES = [
+        (ACTION_ALLOW, _('Allow'), 'green'),
+        (ACTION_DENY, _('Deny'), 'red'),
+        (ACTION_REJECT, _('Reject'), 'orange'),
+    ]
+
+
+class RuleFieldChoices(ChoiceSet):
+    """
+    The fields of a rule that hold values (objects, groups and NetBox
+    interfaces).
+    """
+
+    FIELD_SOURCE = 'source'
+    FIELD_DESTINATION = 'destination'
+    FIELD_SERVICE = 'service'
+    FIELD_IN_INTERFACE = 'in_interface'
+    FIELD_OUT_INTERFACE = 'out_interface'
+
+    CHOICES = [
+        (FIELD_SOURCE, _('Source')),
+        (FIELD_DESTINATION, _('Destination')),
+        (FIELD_SERVICE, _('Service')),
+        (FIELD_IN_INTERFACE, _('Incoming interface')),
+        (FIELD_OUT_INTERFACE, _('Outgoing interface')),
+    ]
+
+
+class RuleFlagChoices(ChoiceSet):
+    """
+    Properties of the content of a rule, calculated by the plugin. They tell
+    which firewalls can express the rule and why it may not be installed.
+    """
+
+    FLAG_ANY = 'any'
+    FLAG_WILDCARD = 'wildcard'
+    FLAG_RANGE = 'range'
+    FLAG_EXCEPT = 'except'
+    FLAG_ICMP = 'icmp'
+    FLAG_IP_PROTOCOL = 'ip-protocol'
+    FLAG_NETBOX_INTERFACE = 'netbox-interface'
+    FLAG_EMPTY = 'empty'
+    FLAG_FILTERED = 'filtered'
+
+    CHOICES = [
+        (FLAG_ANY, _('Any'), 'yellow'),
+        (FLAG_WILDCARD, _('Wildcard'), 'gray'),
+        (FLAG_RANGE, _('Address range'), 'gray'),
+        (FLAG_EXCEPT, _('Except'), 'gray'),
+        (FLAG_ICMP, _('ICMP'), 'gray'),
+        (FLAG_IP_PROTOCOL, _('IP protocol'), 'gray'),
+        (FLAG_NETBOX_INTERFACE, _('NetBox interface'), 'green'),
+        (FLAG_EMPTY, _('Empty field'), 'red'),
+        (FLAG_FILTERED, _('No addresses after the IPv4/IPv6 filter'), 'red'),
     ]

@@ -1,22 +1,35 @@
 import django_tables2 as tables
-from django.utils.html import format_html
+from django.utils.html import format_html, format_html_join
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
 
 from netbox.tables import (
     BaseTable,
+    NetBoxTable,
     OrganizationalModelTable,
     PrimaryModelTable,
     columns,
 )
 
-from .models import AccessMethod, FirewallGroup, FirewallObject, FirewallRole
+from .choices import RuleFieldChoices, RuleFlagChoices, TechnologyChoices
+from .models import (
+    AccessMethod,
+    FirewallGroup,
+    FirewallObject,
+    FirewallPolicy,
+    FirewallPolicyAssignment,
+    FirewallRole,
+    FirewallRule,
+)
 
 __all__ = (
     'AccessMethodTable',
     'FirewallGroupTable',
     'FirewallObjectTable',
+    'FirewallPolicyAssignmentTable',
+    'FirewallPolicyTable',
     'FirewallRoleTable',
+    'FirewallRuleTable',
 )
 
 
@@ -53,6 +66,11 @@ class FirewallRoleTable(OrganizationalModelTable):
         url_params={'role_id': 'pk'},
         verbose_name=_('Groups'),
     )
+    policy_count = columns.LinkedCountColumn(
+        viewname='plugins:netbox_firewall_manager:firewallpolicy_list',
+        url_params={'role_id': 'pk'},
+        verbose_name=_('Policies'),
+    )
     tags = columns.TagColumn(
         url_name='plugins:netbox_firewall_manager:firewallrole_list',
     )
@@ -67,6 +85,7 @@ class FirewallRoleTable(OrganizationalModelTable):
             'color',
             'object_count',
             'group_count',
+            'policy_count',
             'description',
             'owner',
             'comments',
@@ -75,7 +94,7 @@ class FirewallRoleTable(OrganizationalModelTable):
             'last_updated',
             'actions',
         )
-        default_columns = ('pk', 'name', 'color', 'object_count', 'group_count', 'description')
+        default_columns = ('pk', 'name', 'color', 'object_count', 'group_count', 'policy_count', 'description')
 
 
 class FirewallObjectTable(PrimaryModelTable):
@@ -293,3 +312,323 @@ class AccessMethodTable(BaseTable):
             'last_updated',
         )
         default_columns = ('name', 'user', 'type', 'username', 'key', 'is_default', 'target_count', 'description')
+
+
+#
+# Policies
+#
+
+
+class TechnologiesColumn(tables.Column):
+    """
+    The firewalls of a policy.
+    """
+
+    def render(self, value):
+        labels = dict(TechnologyChoices)
+        return ', '.join(str(labels.get(item, item)) for item in value or ())
+
+
+class FlagsColumn(tables.Column):
+    """
+    Flags of a rule or policy as colored badges.
+    """
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault('orderable', False)
+        super().__init__(*args, **kwargs)
+
+    def render(self, value):
+        labels = dict(RuleFlagChoices)
+        return format_html_join(
+            ' ',
+            '<span class="badge text-bg-{}">{}</span>',
+            ((RuleFlagChoices.colors.get(flag, 'gray'), labels.get(flag, flag)) for flag in value or ()),
+        )
+
+
+class PendingColumn(columns.BooleanColumn):
+    """
+    An orange mark on policies that wait for recalculation, a dash on the
+    others.
+    """
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault('orderable', False)
+        super().__init__(
+            *args,
+            true_mark=mark_safe('<span class="text-orange"><i class="mdi mdi-timer-sand"></i></span>'),
+            false_mark=None,
+            **kwargs,
+        )
+
+
+class FirewallPolicyTable(PrimaryModelTable):
+    name = tables.Column(
+        verbose_name=_('Name'),
+        linkify=True,
+    )
+    role = columns.ColoredLabelColumn(
+        verbose_name=_('Role'),
+    )
+    technologies = TechnologiesColumn(
+        verbose_name=_('Firewalls'),
+        orderable=False,
+    )
+    rule_count = columns.LinkedCountColumn(
+        viewname='plugins:netbox_firewall_manager:firewallrule_list',
+        url_params={'policy_id': 'pk'},
+        verbose_name=_('Rules'),
+    )
+    assignment_count = columns.LinkedCountColumn(
+        viewname='plugins:netbox_firewall_manager:firewallpolicyassignment_list',
+        url_params={'policy_id': 'pk'},
+        verbose_name=_('Assignments'),
+    )
+    compliant = columns.BooleanColumn(
+        verbose_name=_('Compliant'),
+        orderable=False,
+    )
+    compliant_ufw = columns.BooleanColumn(
+        verbose_name=_('UFW'),
+    )
+    compliant_nftables = columns.BooleanColumn(
+        verbose_name=_('nftables'),
+    )
+    pending = PendingColumn(
+        verbose_name=_('Waits'),
+    )
+    flags = FlagsColumn(
+        verbose_name=_('Flags'),
+    )
+    content_hash = tables.Column(
+        verbose_name=_('Content hash'),
+    )
+    revision_hash = tables.Column(
+        verbose_name=_('Revision hash'),
+    )
+    recalculated = columns.DateTimeColumn(
+        verbose_name=_('Recalculated'),
+        timespec='minutes',
+    )
+    tags = columns.TagColumn(
+        url_name='plugins:netbox_firewall_manager:firewallpolicy_list',
+    )
+
+    class Meta(PrimaryModelTable.Meta):
+        model = FirewallPolicy
+        fields = (
+            'pk',
+            'id',
+            'name',
+            'role',
+            'technologies',
+            'rule_count',
+            'assignment_count',
+            'compliant',
+            'compliant_ufw',
+            'compliant_nftables',
+            'pending',
+            'flags',
+            'content_hash',
+            'revision_hash',
+            'recalculated',
+            'description',
+            'owner',
+            'comments',
+            'tags',
+            'created',
+            'last_updated',
+            'actions',
+        )
+        default_columns = (
+            'pk',
+            'name',
+            'role',
+            'technologies',
+            'rule_count',
+            'assignment_count',
+            'compliant',
+            'pending',
+            'description',
+        )
+
+
+class RuleValuesColumn(tables.Column):
+    """
+    The values of a field of a rule: "any" or the names of its objects,
+    groups and interfaces, linked.
+    """
+
+    def __init__(self, field, *args, **kwargs):
+        self.field = field
+        kwargs.setdefault('orderable', False)
+        kwargs.setdefault('empty_values', ())
+        kwargs.setdefault('accessor', 'pk')
+        super().__init__(*args, **kwargs)
+
+    def render(self, record):
+        if record.is_any(self.field):
+            return format_html('<span class="badge text-bg-yellow">{}</span>', _('any'))
+        values = [value for value in record.values.all() if value.field == self.field]
+        if not values:
+            return '—'
+        return format_html_join(
+            ', ',
+            '<a href="{}">{}</a>',
+            ((value.member.get_absolute_url(), value_label(value)) for value in values),
+        )
+
+
+def value_label(value):
+    """
+    The name of a value of a rule: a NetBox interface with its device or
+    virtual machine.
+    """
+    member = value.member
+    if value.member_field == 'interface':
+        return f'{member.name} ({member.device})'
+    if value.member_field == 'vm_interface':
+        return f'{member.name} ({member.virtual_machine})'
+    return str(member)
+
+
+class FirewallRuleTable(PrimaryModelTable):
+    policy = tables.Column(
+        verbose_name=_('Policy'),
+        linkify=True,
+    )
+    position = tables.Column(
+        verbose_name=_('Position'),
+    )
+    name = tables.Column(
+        verbose_name=_('Name'),
+        linkify=True,
+        empty_values=(),
+    )
+    enabled = columns.BooleanColumn(
+        verbose_name=_('Enabled'),
+    )
+    direction = columns.ChoiceFieldColumn(
+        verbose_name=_('Direction'),
+    )
+    action = columns.ChoiceFieldColumn(
+        verbose_name=_('Action'),
+    )
+    source = RuleValuesColumn(
+        RuleFieldChoices.FIELD_SOURCE,
+        verbose_name=_('Source'),
+    )
+    destination = RuleValuesColumn(
+        RuleFieldChoices.FIELD_DESTINATION,
+        verbose_name=_('Destination'),
+    )
+    service = RuleValuesColumn(
+        RuleFieldChoices.FIELD_SERVICE,
+        verbose_name=_('Service'),
+    )
+    in_interface = RuleValuesColumn(
+        RuleFieldChoices.FIELD_IN_INTERFACE,
+        verbose_name=_('Incoming interface'),
+    )
+    out_interface = RuleValuesColumn(
+        RuleFieldChoices.FIELD_OUT_INTERFACE,
+        verbose_name=_('Outgoing interface'),
+    )
+    log = columns.BooleanColumn(
+        verbose_name=_('Log'),
+    )
+    ipv4 = columns.BooleanColumn(
+        verbose_name=_('IPv4'),
+    )
+    ipv6 = columns.BooleanColumn(
+        verbose_name=_('IPv6'),
+    )
+    compliant_ufw = columns.BooleanColumn(
+        verbose_name=_('UFW'),
+    )
+    compliant_nftables = columns.BooleanColumn(
+        verbose_name=_('nftables'),
+    )
+    flags = FlagsColumn(
+        verbose_name=_('Flags'),
+    )
+    tags = columns.TagColumn(
+        url_name='plugins:netbox_firewall_manager:firewallrule_list',
+    )
+
+    class Meta(PrimaryModelTable.Meta):
+        model = FirewallRule
+        fields = (
+            'pk',
+            'id',
+            'policy',
+            'position',
+            'name',
+            'enabled',
+            'direction',
+            'action',
+            'source',
+            'destination',
+            'service',
+            'in_interface',
+            'out_interface',
+            'log',
+            'ipv4',
+            'ipv6',
+            'compliant_ufw',
+            'compliant_nftables',
+            'flags',
+            'description',
+            'owner',
+            'comments',
+            'tags',
+            'created',
+            'last_updated',
+            'actions',
+        )
+        default_columns = (
+            'pk',
+            'policy',
+            'position',
+            'name',
+            'enabled',
+            'direction',
+            'action',
+            'source',
+            'destination',
+            'service',
+            'flags',
+        )
+
+    def render_name(self, record):
+        return record.name or f'#{record.position}'
+
+
+class FirewallPolicyAssignmentTable(NetBoxTable):
+    policy = tables.Column(
+        verbose_name=_('Policy'),
+        linkify=True,
+    )
+    target = tables.Column(
+        verbose_name=_('Target'),
+        linkify=True,
+    )
+    target_group = tables.Column(
+        verbose_name=_('Target group'),
+        linkify=True,
+    )
+    weight = tables.Column(
+        verbose_name=_('Weight'),
+    )
+    tags = columns.TagColumn(
+        url_name='plugins:netbox_firewall_manager:firewallpolicyassignment_list',
+    )
+    actions = columns.ActionsColumn(
+        actions=('edit', 'delete'),
+    )
+
+    class Meta(NetBoxTable.Meta):
+        model = FirewallPolicyAssignment
+        fields = ('pk', 'id', 'policy', 'target', 'target_group', 'weight', 'tags', 'created', 'last_updated', 'actions')
+        default_columns = ('pk', 'policy', 'target', 'target_group', 'weight', 'actions')

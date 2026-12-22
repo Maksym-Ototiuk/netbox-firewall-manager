@@ -1,8 +1,12 @@
+from urllib.parse import urlencode
+
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import ValidationError
-from django.db.models import Count
+from django.db.models import Count, F, Q
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import View
 
@@ -14,8 +18,10 @@ from netbox.object_actions import (
     BulkExport,
     BulkImport,
     BulkRename,
+    CloneObject,
     DeleteObject,
     EditObject,
+    ObjectAction,
 )
 from netbox.ui import layout
 from netbox.ui.panels import CommentsPanel, RelatedObjectsPanel
@@ -26,17 +32,34 @@ from utilities.views import GetRelatedModelsMixin, register_model_view
 
 from . import crypto, filtersets, forms, models, tables
 from .choices import AddressTypeChoices, ObjectTypeChoices, ServiceTypeChoices
+from .recalc import recalculate_policy_revision, with_parent_groups
 from .resolve import resolve_group
+from .rules import (
+    RuleRow,
+    policy_rule_rows,
+    policy_targets,
+    resolve_rule,
+    rule_queryset,
+    target_policy_stack,
+)
 from .ui.panels import (
     AccessMethodPanel,
     AccessMethodTargetsPanel,
     CompliancePanel,
     FirewallGroupPanel,
     FirewallObjectPanel,
+    FirewallPolicyPanel,
     FirewallRolePanel,
+    FirewallRulePanel,
     GroupMembersPanel,
     GroupSummaryPanel,
+    PolicyAssignmentsPanel,
+    PolicyCompliancePanel,
+    PolicyRulesPanel,
+    PolicyWarningsPanel,
+    RuleValuesPanel,
     TargetAccessPanel,
+    TargetPoliciesPanel,
     UsagePanel,
     object_usage,
 )
@@ -55,6 +78,7 @@ def _role_queryset():
     return models.FirewallRole.objects.annotate(
         object_count=Count('firewall_objects', distinct=True),
         group_count=Count('firewall_groups', distinct=True),
+        policy_count=Count('firewall_policies', distinct=True),
     )
 
 
@@ -157,6 +181,7 @@ class FirewallObjectView(generic.ObjectView):
         left_panels=[
             FirewallObjectPanel(),
             TargetAccessPanel(),
+            TargetPoliciesPanel(),
         ],
         right_panels=[
             TagsPanel(),
@@ -167,7 +192,18 @@ class FirewallObjectView(generic.ObjectView):
     )
 
     def get_extra_context(self, request, instance):
-        return object_usage(request, instance)
+        context = object_usage(request, instance)
+        if instance.type == ObjectTypeChoices.TYPE_TARGET:
+            context['policy_stack'] = [
+                {
+                    'weight': weight,
+                    'policy': policy,
+                    'via': via,
+                    'supported': instance.technology in (policy.technologies or ()),
+                }
+                for weight, policy, via in target_policy_stack(instance)
+            ]
+        return context
 
 
 @register_model_view(models.FirewallObject, 'add', detail=False)
@@ -316,7 +352,29 @@ class FirewallGroupView(generic.ObjectView):
         return {
             'resolution': resolve_group(instance),
             **object_usage(request, instance),
+            **pending_policies(instance),
         }
+
+
+def pending_policies(group):
+    """
+    The number of policies that use a group (in rules or assignments, also
+    through other groups) and wait for recalculation, and the link to them.
+    """
+    group_ids = with_parent_groups({group.pk})
+    count = (
+        models.FirewallPolicy.objects.filter(
+            Q(rules__values__member_group_id__in=group_ids) | Q(assignments__target_group_id__in=group_ids)
+        )
+        .exclude(content_hash=F('revision_hash'))
+        .distinct()
+        .count()
+    )
+    url = reverse('plugins:netbox_firewall_manager:firewallpolicy_list')
+    return {
+        'pending_policies': count,
+        'pending_policies_url': f'{url}?{urlencode({"group_id": group.pk, "pending": "true"})}',
+    }
 
 
 @register_model_view(models.FirewallGroup, 'add', detail=False)
@@ -544,3 +602,315 @@ class TargetAccessEditView(LoginRequiredMixin, View):
             access.save()
         messages.success(request, _('Your access method for {target} is saved.').format(target=target))
         return redirect(target.get_absolute_url())
+
+
+#
+# Policies
+#
+
+
+def _policy_queryset():
+    return models.FirewallPolicy.objects.select_related('role').annotate(
+        rule_count=Count('rules', distinct=True),
+        assignment_count=Count('assignments', distinct=True),
+    )
+
+
+class RecalculatePolicy(ObjectAction):
+    """
+    "Recalculate now" on the page of a policy.
+    """
+
+    name = 'recalculate'
+    label = _('Recalculate now')
+    permissions_required = {'change'}
+    url_kwargs = ['pk']
+    template_name = 'netbox_firewall_manager/buttons/recalculate.html'
+
+
+@register_model_view(models.FirewallPolicy, 'list', path='', detail=False)
+class FirewallPolicyListView(generic.ObjectListView):
+    queryset = _policy_queryset()
+    table = tables.FirewallPolicyTable
+    filterset = filtersets.FirewallPolicyFilterSet
+    filterset_form = forms.FirewallPolicyFilterForm
+
+
+@register_model_view(models.FirewallPolicy)
+class FirewallPolicyView(generic.ObjectView):
+    queryset = models.FirewallPolicy.objects.select_related('role')
+    # The page is rendered from the layout below
+    template_name = 'generic/object.html'
+    actions = (RecalculatePolicy, CloneObject, EditObject, DeleteObject)
+    layout = layout.SimpleLayout(
+        left_panels=[
+            FirewallPolicyPanel(),
+            PolicyCompliancePanel(),
+        ],
+        right_panels=[
+            PolicyAssignmentsPanel(),
+            PolicyWarningsPanel(),
+            TagsPanel(),
+            CommentsPanel(),
+            CustomFieldsPanel(),
+        ],
+        bottom_panels=[
+            PolicyRulesPanel(),
+        ],
+    )
+
+    def get_extra_context(self, request, instance):
+        assignments = list(
+            instance.assignments.select_related('target', 'target_group').order_by('weight', 'pk')
+        )
+        return {
+            'assignments': assignments,
+            'is_assigned': bool(assignments),
+            **policy_rule_rows(instance, request.user),
+        }
+
+
+@register_model_view(models.FirewallPolicy, 'add', detail=False)
+@register_model_view(models.FirewallPolicy, 'edit')
+class FirewallPolicyEditView(generic.ObjectEditView):
+    queryset = models.FirewallPolicy.objects.all()
+    form = forms.FirewallPolicyForm
+
+    def alter_object(self, obj, request, url_args, url_kwargs):
+        # The form reports the rules it disables
+        obj._request = request
+        return obj
+
+
+@register_model_view(models.FirewallPolicy, 'delete')
+class FirewallPolicyDeleteView(generic.ObjectDeleteView):
+    queryset = models.FirewallPolicy.objects.all()
+
+
+@register_model_view(models.FirewallPolicy, 'bulk_import', path='import', detail=False)
+class FirewallPolicyBulkImportView(generic.BulkImportView):
+    queryset = models.FirewallPolicy.objects.all()
+    model_form = forms.FirewallPolicyImportForm
+
+
+@register_model_view(models.FirewallPolicy, 'bulk_edit', path='edit', detail=False)
+class FirewallPolicyBulkEditView(generic.BulkEditView):
+    queryset = _policy_queryset()
+    filterset = filtersets.FirewallPolicyFilterSet
+    table = tables.FirewallPolicyTable
+    form = forms.FirewallPolicyBulkEditForm
+
+
+@register_model_view(models.FirewallPolicy, 'bulk_delete', path='delete', detail=False)
+class FirewallPolicyBulkDeleteView(generic.BulkDeleteView):
+    queryset = _policy_queryset()
+    filterset = filtersets.FirewallPolicyFilterSet
+    table = tables.FirewallPolicyTable
+
+
+def _return_url(request, default):
+    url = request.POST.get('return_url') or request.GET.get('return_url')
+    if url and url_has_allowed_host_and_scheme(url, allowed_hosts={request.get_host()}):
+        return url
+    return default
+
+
+@register_model_view(models.FirewallPolicy, 'recalculate', path='recalculate')
+class FirewallPolicyRecalculateView(generic.ObjectView):
+    """
+    Recalculate a policy now: its revision hash becomes its content hash.
+    Needs the permission to change the policy.
+    """
+
+    queryset = models.FirewallPolicy.objects.all()
+
+    def get_required_permission(self):
+        return 'netbox_firewall_manager.change_firewallpolicy'
+
+    def get(self, request, pk):
+        policy = get_object_or_404(self.queryset, pk=pk)
+        return redirect(policy.get_absolute_url())
+
+    def post(self, request, pk):
+        policy = get_object_or_404(self.queryset, pk=pk)
+        recalculate_policy_revision(policy)
+        messages.success(request, _('Policy {policy} recalculated.').format(policy=policy))
+        return redirect(_return_url(request, policy.get_absolute_url()))
+
+
+#
+# Rules
+#
+
+
+def _rule_queryset():
+    return models.FirewallRule.objects.select_related('policy').prefetch_related(
+        'values__member_object',
+        'values__member_group',
+        'values__interface__device',
+        'values__vm_interface__virtual_machine',
+    )
+
+
+@register_model_view(models.FirewallRule, 'list', path='', detail=False)
+class FirewallRuleListView(generic.ObjectListView):
+    queryset = _rule_queryset()
+    table = tables.FirewallRuleTable
+    filterset = filtersets.FirewallRuleFilterSet
+    filterset_form = forms.FirewallRuleFilterForm
+
+
+@register_model_view(models.FirewallRule)
+class FirewallRuleView(generic.ObjectView):
+    queryset = models.FirewallRule.objects.select_related('policy')
+    # The page is rendered from the layout below
+    template_name = 'generic/object.html'
+    layout = layout.SimpleLayout(
+        left_panels=[
+            FirewallRulePanel(),
+            PolicyCompliancePanel(),
+        ],
+        right_panels=[
+            RuleValuesPanel(),
+            TagsPanel(),
+            CommentsPanel(),
+            CustomFieldsPanel(),
+        ],
+    )
+
+    def get_extra_context(self, request, instance):
+        memo = {}
+        rule = rule_queryset(models.FirewallRule.objects.filter(pk=instance.pk)).get()
+        result = resolve_rule(rule, memo)
+        policy = rule.policy
+        supported = set(policy.technologies or ())
+        targets = [target for target, _weight, _via in policy_targets(policy, memo) if target.technology in supported]
+        hidden = {}
+        if request.user.is_authenticated:
+            hidden = {
+                (item.rule_id, item.target_id): item.key
+                for item in models.HiddenRuleWarning.objects.filter(user=request.user, rule=rule)
+            }
+        return {
+            'rule_row': RuleRow(result, policy.technologies, targets, hidden),
+        }
+
+
+@register_model_view(models.FirewallRule, 'add', detail=False)
+@register_model_view(models.FirewallRule, 'edit')
+class FirewallRuleEditView(generic.ObjectEditView):
+    queryset = models.FirewallRule.objects.all()
+    form = forms.FirewallRuleForm
+
+
+@register_model_view(models.FirewallRule, 'delete')
+class FirewallRuleDeleteView(generic.ObjectDeleteView):
+    queryset = models.FirewallRule.objects.all()
+
+
+@register_model_view(models.FirewallRule, 'bulk_import', path='import', detail=False)
+class FirewallRuleBulkImportView(generic.BulkImportView):
+    queryset = models.FirewallRule.objects.all()
+    model_form = forms.FirewallRuleImportForm
+
+
+@register_model_view(models.FirewallRule, 'bulk_edit', path='edit', detail=False)
+class FirewallRuleBulkEditView(generic.BulkEditView):
+    queryset = _rule_queryset()
+    filterset = filtersets.FirewallRuleFilterSet
+    table = tables.FirewallRuleTable
+    form = forms.FirewallRuleBulkEditForm
+
+
+@register_model_view(models.FirewallRule, 'bulk_delete', path='delete', detail=False)
+class FirewallRuleBulkDeleteView(generic.BulkDeleteView):
+    queryset = _rule_queryset()
+    filterset = filtersets.FirewallRuleFilterSet
+    table = tables.FirewallRuleTable
+
+
+class RuleWarningView(LoginRequiredMixin, View):
+    """
+    Hide a warning about a rule on a target for the current user, or show it
+    again. Any user who may view the rule decides for themselves.
+    """
+
+    def _get(self, request, pk):
+        rule = get_object_or_404(models.FirewallRule.objects.restrict(request.user, 'view'), pk=pk)
+        target = get_object_or_404(
+            models.FirewallObject.objects.filter(type=ObjectTypeChoices.TYPE_TARGET),
+            pk=request.POST.get('target'),
+        )
+        return rule, target
+
+
+@register_model_view(models.FirewallRule, 'hide_warning', path='hide-warning')
+class RuleHideWarningView(RuleWarningView):
+    def post(self, request, pk):
+        rule, target = self._get(request, pk)
+        key = (request.POST.get('key') or '')[:64]
+        models.HiddenRuleWarning.objects.update_or_create(
+            user=request.user, rule=rule, target=target, defaults={'key': key}
+        )
+        messages.success(request, _('The warning is hidden for you.'))
+        return redirect(_return_url(request, rule.policy.get_absolute_url()))
+
+
+@register_model_view(models.FirewallRule, 'show_warning', path='show-warning')
+class RuleShowWarningView(RuleWarningView):
+    def post(self, request, pk):
+        rule, target = self._get(request, pk)
+        models.HiddenRuleWarning.objects.filter(user=request.user, rule=rule, target=target).delete()
+        messages.success(request, _('The warning is shown again.'))
+        return redirect(_return_url(request, rule.policy.get_absolute_url()))
+
+
+#
+# Policy assignments
+#
+
+
+def _assignment_queryset():
+    return models.FirewallPolicyAssignment.objects.select_related('policy', 'target', 'target_group')
+
+
+@register_model_view(models.FirewallPolicyAssignment, 'list', path='', detail=False)
+class FirewallPolicyAssignmentListView(generic.ObjectListView):
+    queryset = _assignment_queryset()
+    table = tables.FirewallPolicyAssignmentTable
+    filterset = filtersets.FirewallPolicyAssignmentFilterSet
+    filterset_form = forms.FirewallPolicyAssignmentFilterForm
+    actions = (AddObject, BulkImport, BulkExport, BulkEdit, BulkDelete)
+
+
+@register_model_view(models.FirewallPolicyAssignment, 'add', detail=False)
+@register_model_view(models.FirewallPolicyAssignment, 'edit')
+class FirewallPolicyAssignmentEditView(generic.ObjectEditView):
+    queryset = models.FirewallPolicyAssignment.objects.all()
+    form = forms.FirewallPolicyAssignmentForm
+
+
+@register_model_view(models.FirewallPolicyAssignment, 'delete')
+class FirewallPolicyAssignmentDeleteView(generic.ObjectDeleteView):
+    queryset = models.FirewallPolicyAssignment.objects.all()
+
+
+@register_model_view(models.FirewallPolicyAssignment, 'bulk_import', path='import', detail=False)
+class FirewallPolicyAssignmentBulkImportView(generic.BulkImportView):
+    queryset = models.FirewallPolicyAssignment.objects.all()
+    model_form = forms.FirewallPolicyAssignmentImportForm
+
+
+@register_model_view(models.FirewallPolicyAssignment, 'bulk_edit', path='edit', detail=False)
+class FirewallPolicyAssignmentBulkEditView(generic.BulkEditView):
+    queryset = _assignment_queryset()
+    filterset = filtersets.FirewallPolicyAssignmentFilterSet
+    table = tables.FirewallPolicyAssignmentTable
+    form = forms.FirewallPolicyAssignmentBulkEditForm
+
+
+@register_model_view(models.FirewallPolicyAssignment, 'bulk_delete', path='delete', detail=False)
+class FirewallPolicyAssignmentBulkDeleteView(generic.BulkDeleteView):
+    queryset = _assignment_queryset()
+    filterset = filtersets.FirewallPolicyAssignmentFilterSet
+    table = tables.FirewallPolicyAssignmentTable

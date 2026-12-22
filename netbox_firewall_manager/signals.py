@@ -1,8 +1,9 @@
 """
-Keep the calculated fields of groups up to date when their content changes:
-members are added or removed, objects of the plugin are edited, or NetBox
-objects that groups use change (IP addresses of interfaces, primary IPs of
-devices and virtual machines, prefixes, interfaces in interface groups).
+Keep the calculated fields of groups and policies up to date when their
+content changes: members of groups or rules are added or removed, objects of
+the plugin are edited, or NetBox objects that groups and rules use change
+(IP addresses of interfaces, primary IPs of devices and virtual machines,
+prefixes, interfaces in interface groups and rules).
 """
 
 from django.contrib.contenttypes.models import ContentType
@@ -15,8 +16,21 @@ from ipam.models import IPAddress, Prefix
 from virtualization.models import VirtualMachine, VMInterface
 
 from .choices import GroupTypeChoices
-from .models import FirewallGroup, FirewallGroupMember, FirewallObject
-from .recalc import groups_with_member, schedule_groups, schedule_objects
+from .models import (
+    FirewallGroup,
+    FirewallGroupMember,
+    FirewallObject,
+    FirewallPolicy,
+    FirewallRule,
+    FirewallRuleValue,
+)
+from .recalc import (
+    groups_with_member,
+    policies_with_value,
+    schedule_groups,
+    schedule_objects,
+    schedule_policies,
+)
 
 
 def _is_raw(kwargs):
@@ -49,6 +63,29 @@ def object_saved(sender, instance, **kwargs):
     if _is_raw(kwargs):
         return
     schedule_objects([instance.pk])
+
+
+@receiver(post_save, sender=FirewallPolicy)
+def policy_saved(sender, instance, **kwargs):
+    if _is_raw(kwargs):
+        return
+    schedule_policies([instance.pk])
+
+
+@receiver(post_save, sender=FirewallRule)
+@receiver(post_delete, sender=FirewallRule)
+def rule_changed(sender, instance, **kwargs):
+    if _is_raw(kwargs):
+        return
+    schedule_policies([instance.policy_id])
+
+
+@receiver(post_save, sender=FirewallRuleValue)
+@receiver(post_delete, sender=FirewallRuleValue)
+def rule_value_changed(sender, instance, **kwargs):
+    if _is_raw(kwargs):
+        return
+    schedule_policies(FirewallRule.objects.filter(pk=instance.rule_id).values_list('policy_id', flat=True))
 
 
 #
@@ -146,12 +183,14 @@ def virtual_machine_saved(sender, instance, **kwargs):
 @receiver(post_save, sender=VMInterface)
 def interface_saved(sender, instance, created=False, **kwargs):
     """
-    An interface that is a member of interface groups was saved, maybe
-    renamed or moved to another device or virtual machine: recalculate those
-    groups. (In address groups an interface stands for its IP addresses,
-    which the IP address signals follow.) A new interface is in no group.
+    An interface that is a member of interface groups or a value of rules
+    was saved, maybe renamed or moved to another device or virtual machine:
+    recalculate those groups and policies. (In address groups an interface
+    stands for its IP addresses, which the IP address signals follow.) A new
+    interface is in no group and no rule.
     """
     if _is_raw(kwargs) or created:
         return
     field = 'interface_id' if sender is Interface else 'vm_interface_id'
     schedule_groups(groups_with_member(**{field: instance.pk, 'group__type': GroupTypeChoices.TYPE_INTERFACE}))
+    schedule_policies(policies_with_value(**{field: instance.pk}))

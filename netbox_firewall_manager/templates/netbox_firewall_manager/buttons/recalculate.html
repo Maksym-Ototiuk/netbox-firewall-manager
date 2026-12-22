@@ -1,0 +1,7 @@
+{% load i18n %}
+<form action="{{ url }}" method="post">
+  {% csrf_token %}
+  <button type="submit" class="btn btn-primary" title="{% trans "Recalculate the policy now: its revision hash becomes its content hash." %}">
+    <i class="mdi mdi-refresh" aria-hidden="true"></i> {{ label }}
+  </button>
+</form>

@@ -1,0 +1,1 @@
+{% load i18n %}{% if field.any %}<span class="badge text-bg-yellow">{% trans "any" %}</span>{% elif field %}{% for value in field.values %}<a href="{{ value.obj.get_absolute_url }}"{% if value.is_group %} class="fw-semibold"{% endif %}>{{ value.label }}</a>{% if not forloop.last %}, {% endif %}{% empty %}<span class="text-danger">{% trans "none" %}</span>{% endfor %}{% endif %}

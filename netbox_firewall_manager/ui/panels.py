@@ -3,11 +3,17 @@ from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 
 from netbox.ui import attrs, panels
-from netbox.ui.actions import LinkAction
+from netbox.ui.actions import AddObject, LinkAction
 
-from ..choices import GroupTypeChoices, ObjectTypeChoices
-from ..compliance import compliance_rows
-from ..models import FirewallGroup, FirewallObject, get_access_method
+from ..choices import GroupTypeChoices, ObjectTypeChoices, RuleFlagChoices
+from ..compliance import compliance_rows, policy_compliance_rows
+from ..models import (
+    FirewallGroup,
+    FirewallObject,
+    FirewallPolicyAssignment,
+    FirewallRule,
+    get_access_method,
+)
 
 __all__ = (
     'AccessMethodPanel',
@@ -15,10 +21,18 @@ __all__ = (
     'CompliancePanel',
     'FirewallGroupPanel',
     'FirewallObjectPanel',
+    'FirewallPolicyPanel',
     'FirewallRolePanel',
+    'FirewallRulePanel',
     'GroupMembersPanel',
     'GroupSummaryPanel',
+    'PolicyAssignmentsPanel',
+    'PolicyCompliancePanel',
+    'PolicyRulesPanel',
+    'PolicyWarningsPanel',
+    'RuleValuesPanel',
     'TargetAccessPanel',
+    'TargetPoliciesPanel',
     'UsagePanel',
     'object_usage',
 )
@@ -146,7 +160,8 @@ class FirewallObjectPanel(TypedAttributesPanel):
             })
         if not context.get('is_used', True):
             notices.append(_not_used_notice(_(
-                'This object is not a member of any group, and no target uses it as its address.'
+                'This object is not a member of any group, no target uses it as its address, no rule uses it '
+                'and no policy is assigned to it.'
             )))
         return notices
 
@@ -208,8 +223,27 @@ class FirewallGroupPanel(TypedAttributesPanel):
                     'than once: {values}'
                 ).format(values=listed),
             })
+        pending = context.get('pending_policies', 0)
+        if pending:
+            notices.append({
+                'level': 'warning',
+                'icon': 'mdi-timer-sand',
+                'label': _('Policies'),
+                'text': ngettext(
+                    '{count} policy waits for recalculation',
+                    '{count} policies wait for recalculation',
+                    pending,
+                ).format(count=pending),
+                'tooltip': _(
+                    'Policies that use this group (in their rules or assignments, also through other groups) and '
+                    'changed since their last recalculation. Click to list them.'
+                ),
+                'url': context.get('pending_policies_url'),
+            })
         if not context.get('is_used', True):
-            notices.append(_not_used_notice(_('This group is not a member of any other group.')))
+            notices.append(_not_used_notice(_(
+                'This group is not a member of any other group, no rule uses it and no policy is assigned to it.'
+            )))
         return notices
 
 
@@ -290,24 +324,36 @@ class UsagePanel(panels.ObjectPanel):
         ctx['title'] = self.title
         ctx['usage_groups'] = context.get('usage_groups') or []
         ctx['usage_targets'] = context.get('usage_targets') or []
+        ctx['usage_rules'] = context.get('usage_rules') or []
+        ctx['usage_assignments'] = context.get('usage_assignments') or []
         return ctx
 
 
 def object_usage(request, obj):
     """
-    Context for UsagePanel and the "not used" notices. The lists contain
-    only what the user may view; is_used considers all groups and targets.
+    Context for UsagePanel and the "not used" notices: the groups that hold
+    the object or group, the targets that use it as their address, the rules
+    that use it and the policy assignments to it. The lists contain only
+    what the user may view; is_used considers all of them.
     """
     if isinstance(obj, FirewallObject):
         groups = FirewallGroup.objects.filter(members__member_object=obj)
         targets = FirewallObject.objects.filter(address_object=obj)
+        rules = FirewallRule.objects.filter(values__member_object=obj)
+        assignments = FirewallPolicyAssignment.objects.filter(target=obj)
     else:
         groups = FirewallGroup.objects.filter(members__member_group=obj)
         targets = FirewallObject.objects.none()
+        rules = FirewallRule.objects.filter(values__member_group=obj)
+        assignments = FirewallPolicyAssignment.objects.filter(target_group=obj)
     return {
-        'is_used': groups.exists() or targets.exists(),
+        'is_used': groups.exists() or targets.exists() or rules.exists() or assignments.exists(),
         'usage_groups': list(groups.restrict(request.user, 'view').distinct()),
         'usage_targets': list(targets.restrict(request.user, 'view')),
+        'usage_rules': list(rules.restrict(request.user, 'view').select_related('policy').distinct()),
+        'usage_assignments': list(
+            assignments.restrict(request.user, 'view').select_related('policy').order_by('policy__name')
+        ),
     }
 
 
@@ -449,3 +495,243 @@ class TargetAccessPanel(panels.ObjectPanel):
             and request is not None
             and request.user.is_authenticated
         )
+
+
+#
+# Policies and rules
+#
+
+
+class FirewallPolicyPanel(TypedAttributesPanel):
+    name = attrs.TextAttr('name', label=_('Name'))
+    description = attrs.TextAttr('description', label=_('Description'))
+    role = attrs.RelatedObjectAttr('role', linkify=True, colored=True, label=_('Role'))
+    technologies = attrs.TextAttr('get_technologies_display', label=_('Firewalls'))
+    content_hash = attrs.TextAttr('content_hash', label=_('Content hash'), style='font-monospace text-break')
+    revision_hash = attrs.TextAttr('revision_hash', label=_('Revision hash'), style='font-monospace text-break')
+    recalculated = attrs.DateTimeAttr('recalculated', label=_('Recalculated'), spec='minutes')
+
+    def get_attr_names(self, obj, context):
+        return ('name', 'description', 'role', 'technologies', 'content_hash', 'revision_hash', 'recalculated')
+
+    def get_notices(self, obj, context):
+        notices = []
+        if obj.pending:
+            notices.append({
+                'level': 'warning',
+                'icon': 'mdi-timer-sand',
+                'label': _('Recalculation'),
+                'text': _('Waits for recalculation'),
+                'tooltip': _(
+                    'The rules, or the groups, objects or interfaces they use, changed since the last '
+                    'recalculation: the content hash differs from the revision hash. Click "Recalculate now".'
+                ),
+            })
+        if not obj.compliant:
+            notices.append({
+                'level': 'danger',
+                'icon': 'mdi-close-octagon',
+                'label': _('Compliance'),
+                'text': _('Not compliant with all its firewalls'),
+                'tooltip': _(
+                    'Enabled rules use what a firewall of the policy cannot express (see Compliance). The rules '
+                    'are marked red; they are not installed.'
+                ),
+            })
+        if not context.get('is_assigned', True):
+            notices.append({
+                'level': 'info',
+                'icon': 'mdi-information-outline',
+                'label': _('Not assigned'),
+                'text': _('Not installed anywhere'),
+                'tooltip': _('The policy is not assigned to any target or target group.'),
+            })
+        return notices
+
+
+class PolicyCompliancePanel(panels.ObjectPanel):
+    """
+    Compliance of a policy or rule with each firewall technology, with the
+    criteria as tooltips. The firewalls of the policy are marked.
+    """
+
+    template_name = 'netbox_firewall_manager/panels/policy_compliance.html'
+    title = _('Compliance')
+
+    def get_context(self, context):
+        ctx = super().get_context(context)
+        ctx['title'] = self.title
+        ctx['rows'] = policy_compliance_rows(ctx['object'])
+        return ctx
+
+
+class PolicyAssignmentsPanel(panels.ObjectPanel):
+    """
+    The targets and target groups a policy is assigned to, and the targets
+    it is installed on.
+    """
+
+    template_name = 'netbox_firewall_manager/panels/policy_assignments.html'
+    title = _('Assignments')
+    actions = (
+        AddObject(
+            'netbox_firewall_manager.firewallpolicyassignment',
+            url_params={'policy': lambda context: context['object'].pk},
+            label=_('Assign'),
+        ),
+    )
+
+    def get_context(self, context):
+        ctx = super().get_context(context)
+        ctx['title'] = self.title
+        ctx['assignments'] = context.get('assignments') or []
+        ctx['policy_targets'] = context.get('policy_targets') or []
+        return ctx
+
+
+class PolicyRulesPanel(panels.ObjectPanel):
+    """
+    The rules of a policy in order. Rules that are not installed (anywhere
+    or on some targets) are highlighted, with the reasons as tooltips.
+    """
+
+    template_name = 'netbox_firewall_manager/panels/policy_rules.html'
+    title = _('Rules')
+    actions = (
+        AddObject(
+            'netbox_firewall_manager.firewallrule',
+            url_params={'policy': lambda context: context['object'].pk},
+            label=_('Add rule'),
+        ),
+    )
+
+    def get_context(self, context):
+        ctx = super().get_context(context)
+        ctx['title'] = self.title
+        ctx['rule_rows'] = context.get('rule_rows') or []
+        return ctx
+
+
+class PolicyWarningsPanel(panels.ObjectPanel):
+    """
+    Warnings about rules on targets: NetBox interfaces of other devices,
+    which are skipped. Each user can hide a warning for themselves.
+    """
+
+    template_name = 'netbox_firewall_manager/panels/policy_warnings.html'
+    title = _('Warnings')
+
+    def get_context(self, context):
+        ctx = super().get_context(context)
+        ctx['title'] = self.title
+        ctx['warnings'] = context.get('warnings') or []
+        ctx['hidden_warnings'] = context.get('hidden_warnings') or []
+        ctx['skipped_targets'] = context.get('skipped_targets') or []
+        return ctx
+
+    def should_render(self, context):
+        return bool(context.get('warnings') or context.get('hidden_warnings') or context.get('skipped_targets'))
+
+
+class FlagsAttr(attrs.ObjectAttribute):
+    """
+    The flags of a rule as colored badges.
+    """
+
+    template_name = 'netbox_firewall_manager/attrs/flags.html'
+
+    def get_value(self, obj):
+        labels = dict(RuleFlagChoices)
+        flags = [
+            {'label': labels.get(flag, flag), 'color': RuleFlagChoices.colors.get(flag, 'gray')}
+            for flag in obj.flags or ()
+        ]
+        return flags or None
+
+
+class FirewallRulePanel(TypedAttributesPanel):
+    policy = attrs.RelatedObjectAttr('policy', linkify=True, label=_('Policy'))
+    position = attrs.NumericAttr('position', label=_('Position'))
+    name = attrs.TextAttr('name', label=_('Name'))
+    description = attrs.TextAttr('description', label=_('Description'))
+    enabled = attrs.BooleanAttr('enabled', label=_('Enabled'))
+    direction = attrs.ChoiceAttr('direction', label=_('Direction'))
+    action = attrs.ChoiceAttr('action', label=_('Action'))
+    log = attrs.BooleanAttr('log', label=_('Log'))
+    ipv4 = attrs.BooleanAttr('ipv4', label=_('IPv4'))
+    ipv6 = attrs.BooleanAttr('ipv6', label=_('IPv6'))
+    flags = FlagsAttr('flags', label=_('Flags'))
+
+    def get_attr_names(self, obj, context):
+        return (
+            'policy', 'position', 'name', 'description', 'enabled', 'direction', 'action', 'log', 'ipv4', 'ipv6',
+            'flags',
+        )
+
+    def get_notices(self, obj, context):
+        notices = []
+        row = context.get('rule_row')
+        if row is None:
+            return notices
+        for problem in row.problems:
+            notices.append({
+                'level': 'danger',
+                'icon': 'mdi-close-octagon',
+                'label': _('Not installed'),
+                'text': problem,
+                'tooltip': problem,
+            })
+        for warning in row.visible_warnings:
+            notices.append({
+                'level': 'danger' if warning.ignored else 'warning',
+                'icon': 'mdi-alert',
+                'label': _('Target'),
+                'text': warning.text,
+                'tooltip': _(
+                    'A NetBox interface applies only on the target of its device or virtual machine. The policy '
+                    'page can hide this warning for you.'
+                ),
+            })
+        return notices
+
+
+class RuleValuesPanel(panels.ObjectPanel):
+    """
+    The fields of a rule with their values and what they resolve to.
+    """
+
+    template_name = 'netbox_firewall_manager/panels/rule_values.html'
+    title = _('Values')
+
+    def get_context(self, context):
+        ctx = super().get_context(context)
+        ctx['title'] = self.title
+        row = context.get('rule_row')
+        ctx['fields'] = row.result.fields.values() if row else []
+        return ctx
+
+
+class TargetPoliciesPanel(panels.ObjectPanel):
+    """
+    On the page of a target: the policies installed on it, in order.
+    """
+
+    template_name = 'netbox_firewall_manager/panels/target_policies.html'
+    title = _('Policies')
+    actions = (
+        AddObject(
+            'netbox_firewall_manager.firewallpolicyassignment',
+            url_params={'target': lambda context: context['object'].pk},
+            label=_('Assign'),
+        ),
+    )
+
+    def get_context(self, context):
+        ctx = super().get_context(context)
+        ctx['title'] = self.title
+        ctx['policy_stack'] = context.get('policy_stack') or []
+        return ctx
+
+    def should_render(self, context):
+        obj = context.get('object')
+        return obj is not None and obj.type == ObjectTypeChoices.TYPE_TARGET

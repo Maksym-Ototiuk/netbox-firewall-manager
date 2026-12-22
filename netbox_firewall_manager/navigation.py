@@ -46,6 +46,14 @@ menu = PluginMenu(
             ),
         ),
         (
+            _('Policies'),
+            (
+                _item('firewallpolicy', _('Policies')),
+                _item('firewallrule', _('Rules')),
+                _item('firewallpolicyassignment', _('Assignments')),
+            ),
+        ),
+        (
             _('Access'),
             (
                 # Every user manages their own access methods: no permission

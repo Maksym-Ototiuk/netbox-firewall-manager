@@ -12,8 +12,10 @@ from .choices import GroupTypeChoices, TechnologyChoices
 __all__ = (
     'COMPLIANCE_CRITERIA',
     'COMPLIANCE_FIELDS',
+    'POLICY_COMPLIANCE_CRITERIA',
     'UFW_IP_PROTOCOLS',
     'compliance_rows',
+    'policy_compliance_rows',
 )
 
 # Model field of FirewallGroup that stores the compliance with a technology
@@ -79,6 +81,36 @@ def compliance_rows(group):
             'label': label,
             'compliant': getattr(group, COMPLIANCE_FIELDS[value]),
             'criteria': COMPLIANCE_CRITERIA[value].get(group.type, ''),
+        }
+        for value, label in TechnologyChoices
+    ]
+
+
+POLICY_COMPLIANCE_CRITERIA = {
+    TechnologyChoices.TECHNOLOGY_UFW: _(
+        'Compliant when the enabled rules use no wildcard addresses, no address ranges, no excluded members '
+        '(except), no ICMP and no IP protocols other than ESP, AH, GRE, IGMP and IPv6.'
+    ),
+    TechnologyChoices.TECHNOLOGY_NFTABLES: _(
+        'Always compliant: nftables can express every rule.'
+    ),
+}
+
+
+def policy_compliance_rows(obj):
+    """
+    One row per technology for the compliance panel of a policy or rule:
+    label, compliant (bool), the criteria and whether the policy is written
+    for the technology (required).
+    """
+    technologies = obj.technologies if hasattr(obj, 'technologies') else obj.policy.technologies
+    return [
+        {
+            'technology': value,
+            'label': label,
+            'compliant': obj.is_compliant_with(value),
+            'criteria': POLICY_COMPLIANCE_CRITERIA.get(value, ''),
+            'required': value in (technologies or ()),
         }
         for value, label in TechnologyChoices
     ]

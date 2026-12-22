@@ -1,11 +1,12 @@
 import django_filters
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils.translation import gettext_lazy as _
 
 from dcim.models import Device, Interface
 from ipam.models import IPAddress, Prefix
 from netbox.filtersets import (
     ChangeLoggedModelFilterSet,
+    NetBoxModelFilterSet,
     OrganizationalModelFilterSet,
     PrimaryModelFilterSet,
 )
@@ -18,6 +19,10 @@ from .choices import (
     AddressTypeChoices,
     GroupTypeChoices,
     ObjectTypeChoices,
+    RuleActionChoices,
+    RuleDirectionChoices,
+    RuleFieldChoices,
+    RuleFlagChoices,
     ServiceTypeChoices,
     TechnologyChoices,
 )
@@ -26,7 +31,11 @@ from .models import (
     FirewallGroup,
     FirewallGroupMember,
     FirewallObject,
+    FirewallPolicy,
+    FirewallPolicyAssignment,
     FirewallRole,
+    FirewallRule,
+    FirewallRuleValue,
 )
 
 __all__ = (
@@ -34,8 +43,59 @@ __all__ = (
     'FirewallGroupFilterSet',
     'FirewallGroupMemberFilterSet',
     'FirewallObjectFilterSet',
+    'FirewallPolicyAssignmentFilterSet',
+    'FirewallPolicyFilterSet',
     'FirewallRoleFilterSet',
+    'FirewallRuleFilterSet',
+    'FirewallRuleValueFilterSet',
 )
+
+
+def _groups_with_parents(groups):
+    """
+    IDs of the given groups and of all groups that contain them.
+    """
+    from .recalc import with_parent_groups
+
+    return with_parent_groups({group.pk for group in groups})
+
+
+def _groups_containing_objects(objects):
+    """
+    IDs of the groups that contain one of the given objects, directly or
+    through nested groups.
+    """
+    from .recalc import with_parent_groups
+
+    return with_parent_groups(set(
+        FirewallGroupMember.objects.filter(member_object__in=objects).values_list('group_id', flat=True)
+    ))
+
+
+def _used_object():
+    """
+    Condition on FirewallObject: the object is a member of a group, the
+    address of a target, a value of a rule or a target a policy is assigned
+    to.
+    """
+    return (
+        Exists(FirewallGroupMember.objects.filter(member_object=OuterRef('pk')))
+        | Exists(FirewallObject.objects.filter(address_object=OuterRef('pk')))
+        | Exists(FirewallRuleValue.objects.filter(member_object=OuterRef('pk')))
+        | Exists(FirewallPolicyAssignment.objects.filter(target=OuterRef('pk')))
+    )
+
+
+def _used_group():
+    """
+    Condition on FirewallGroup: the group is a member of another group, a
+    value of a rule or a target group a policy is assigned to.
+    """
+    return (
+        Exists(FirewallGroupMember.objects.filter(member_group=OuterRef('pk')))
+        | Exists(FirewallRuleValue.objects.filter(member_group=OuterRef('pk')))
+        | Exists(FirewallPolicyAssignment.objects.filter(target_group=OuterRef('pk')))
+    )
 
 
 @register_filterset
@@ -92,7 +152,7 @@ class FirewallObjectFilterSet(PrimaryModelFilterSet):
     )
     is_used = django_filters.BooleanFilter(
         method='filter_is_used',
-        label=_('Used (member of a group or address of a target)'),
+        label=_('Used (member of a group, address of a target, value of a rule or target of a policy)'),
     )
 
     class Meta:
@@ -121,9 +181,7 @@ class FirewallObjectFilterSet(PrimaryModelFilterSet):
     def filter_is_used(self, queryset, name, value):
         if value is None:
             return queryset
-        used = Exists(FirewallGroupMember.objects.filter(member_object=OuterRef('pk'))) | Exists(
-            FirewallObject.objects.filter(address_object=OuterRef('pk'))
-        )
+        used = _used_object()
         return queryset.filter(used if value else ~used)
 
 
@@ -149,7 +207,7 @@ class FirewallGroupFilterSet(PrimaryModelFilterSet):
     )
     is_used = django_filters.BooleanFilter(
         method='filter_is_used',
-        label=_('Used (member of another group)'),
+        label=_('Used (member of another group, value of a rule or target group of a policy)'),
     )
 
     class Meta:
@@ -176,7 +234,7 @@ class FirewallGroupFilterSet(PrimaryModelFilterSet):
     def filter_is_used(self, queryset, name, value):
         if value is None:
             return queryset
-        used = Exists(FirewallGroupMember.objects.filter(member_group=OuterRef('pk')))
+        used = _used_group()
         return queryset.filter(used if value else ~used)
 
 
@@ -259,3 +317,303 @@ class AccessMethodFilterSet(ChangeLoggedModelFilterSet):
         if not value.strip():
             return queryset
         return queryset.filter(Q(name__icontains=value) | Q(description__icontains=value))
+
+
+def _compliant_condition():
+    """
+    Condition on FirewallPolicy: compliant with all its firewalls.
+    """
+    condition = Q()
+    for technology, _label in TechnologyChoices:
+        condition &= ~Q(technologies__contains=[technology]) | Q(**{f'compliant_{technology}': True})
+    return condition
+
+
+@register_filterset
+class FirewallPolicyFilterSet(PrimaryModelFilterSet):
+    role_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallRole.objects.all(),
+        label=_('Role (ID)'),
+    )
+    role = django_filters.ModelMultipleChoiceFilter(
+        field_name='role__slug',
+        queryset=FirewallRole.objects.all(),
+        to_field_name='slug',
+        label=_('Role (slug)'),
+    )
+    technologies = django_filters.MultipleChoiceFilter(
+        choices=TechnologyChoices,
+        method='filter_technologies',
+        label=_('Firewalls (any of them)'),
+    )
+    pending = django_filters.BooleanFilter(
+        method='filter_pending',
+        label=_('Waits for recalculation'),
+    )
+    is_assigned = django_filters.BooleanFilter(
+        method='filter_is_assigned',
+        label=_('Assigned to a target or a target group'),
+    )
+    compliant = django_filters.BooleanFilter(
+        method='filter_compliant',
+        label=_('Compliant with all its firewalls'),
+    )
+    flags = django_filters.MultipleChoiceFilter(
+        choices=RuleFlagChoices,
+        method='filter_flags',
+        label=_('Flags (any of them)'),
+    )
+    group_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallGroup.objects.all(),
+        method='filter_group',
+        label=_('Uses group (ID), also through other groups'),
+    )
+    object_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallObject.objects.all(),
+        method='filter_object',
+        label=_('Uses object (ID), also through groups'),
+    )
+    target_id = django_filters.ModelMultipleChoiceFilter(
+        field_name='assignments__target',
+        queryset=FirewallObject.objects.filter(type=ObjectTypeChoices.TYPE_TARGET),
+        label=_('Assigned to target (ID)'),
+    )
+    target_group_id = django_filters.ModelMultipleChoiceFilter(
+        field_name='assignments__target_group',
+        queryset=FirewallGroup.objects.filter(type=GroupTypeChoices.TYPE_TARGET),
+        label=_('Assigned to target group (ID)'),
+    )
+
+    class Meta:
+        model = FirewallPolicy
+        fields = (
+            'id',
+            'name',
+            'description',
+            'compliant_ufw',
+            'compliant_nftables',
+            'content_hash',
+            'revision_hash',
+        )
+
+    def search(self, queryset, name, value):
+        if not value.strip():
+            return queryset
+        return queryset.filter(
+            Q(name__icontains=value) | Q(description__icontains=value) | Q(comments__icontains=value)
+        )
+
+    def filter_technologies(self, queryset, name, value):
+        if not value:
+            return queryset
+        return queryset.filter(technologies__overlap=value)
+
+    def filter_flags(self, queryset, name, value):
+        if not value:
+            return queryset
+        return queryset.filter(flags__overlap=value)
+
+    def filter_pending(self, queryset, name, value):
+        if value is None:
+            return queryset
+        same = Q(content_hash=F('revision_hash'))
+        return queryset.filter(~same if value else same)
+
+    def filter_is_assigned(self, queryset, name, value):
+        if value is None:
+            return queryset
+        assigned = Exists(FirewallPolicyAssignment.objects.filter(policy=OuterRef('pk')))
+        return queryset.filter(assigned if value else ~assigned)
+
+    def filter_compliant(self, queryset, name, value):
+        if value is None:
+            return queryset
+        condition = _compliant_condition()
+        return queryset.filter(condition if value else ~condition)
+
+    def filter_group(self, queryset, name, value):
+        if not value:
+            return queryset
+        group_ids = _groups_with_parents(value)
+        return queryset.filter(
+            Q(rules__values__member_group_id__in=group_ids) | Q(assignments__target_group_id__in=group_ids)
+        ).distinct()
+
+    def filter_object(self, queryset, name, value):
+        if not value:
+            return queryset
+        group_ids = _groups_containing_objects(value)
+        return queryset.filter(
+            Q(rules__values__member_object__in=value)
+            | Q(rules__values__member_group_id__in=group_ids)
+            | Q(assignments__target__in=value)
+            | Q(assignments__target_group_id__in=group_ids)
+        ).distinct()
+
+
+@register_filterset
+class FirewallRuleFilterSet(PrimaryModelFilterSet):
+    policy_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallPolicy.objects.all(),
+        label=_('Policy (ID)'),
+    )
+    policy = django_filters.ModelMultipleChoiceFilter(
+        field_name='policy__name',
+        queryset=FirewallPolicy.objects.all(),
+        to_field_name='name',
+        label=_('Policy (name)'),
+    )
+    direction = django_filters.MultipleChoiceFilter(
+        choices=RuleDirectionChoices,
+    )
+    action = django_filters.MultipleChoiceFilter(
+        choices=RuleActionChoices,
+    )
+    flags = django_filters.MultipleChoiceFilter(
+        choices=RuleFlagChoices,
+        method='filter_flags',
+        label=_('Flags (any of them)'),
+    )
+    group_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallGroup.objects.all(),
+        method='filter_group',
+        label=_('Uses group (ID), also through other groups'),
+    )
+    object_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallObject.objects.all(),
+        method='filter_object',
+        label=_('Uses object (ID), also through groups'),
+    )
+    interface_id = django_filters.ModelMultipleChoiceFilter(
+        field_name='values__interface',
+        queryset=Interface.objects.all(),
+        distinct=True,
+        label=_('Uses interface (ID)'),
+    )
+    vm_interface_id = django_filters.ModelMultipleChoiceFilter(
+        field_name='values__vm_interface',
+        queryset=VMInterface.objects.all(),
+        distinct=True,
+        label=_('Uses VM interface (ID)'),
+    )
+
+    class Meta:
+        model = FirewallRule
+        fields = (
+            'id',
+            'name',
+            'description',
+            'position',
+            'enabled',
+            'log',
+            'ipv4',
+            'ipv6',
+            'source_any',
+            'destination_any',
+            'service_any',
+            'compliant_ufw',
+            'compliant_nftables',
+        )
+
+    def search(self, queryset, name, value):
+        if not value.strip():
+            return queryset
+        return queryset.filter(
+            Q(name__icontains=value)
+            | Q(description__icontains=value)
+            | Q(comments__icontains=value)
+            | Q(policy__name__icontains=value)
+        )
+
+    def filter_flags(self, queryset, name, value):
+        if not value:
+            return queryset
+        return queryset.filter(flags__overlap=value)
+
+    def filter_group(self, queryset, name, value):
+        if not value:
+            return queryset
+        return queryset.filter(values__member_group_id__in=_groups_with_parents(value)).distinct()
+
+    def filter_object(self, queryset, name, value):
+        if not value:
+            return queryset
+        return queryset.filter(
+            Q(values__member_object__in=value) | Q(values__member_group_id__in=_groups_containing_objects(value))
+        ).distinct()
+
+
+@register_filterset
+class FirewallRuleValueFilterSet(ChangeLoggedModelFilterSet):
+    rule_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallRule.objects.all(),
+        label=_('Rule (ID)'),
+    )
+    policy_id = django_filters.ModelMultipleChoiceFilter(
+        field_name='rule__policy',
+        queryset=FirewallPolicy.objects.all(),
+        label=_('Policy (ID)'),
+    )
+    field = django_filters.MultipleChoiceFilter(
+        choices=RuleFieldChoices,
+    )
+    member_object_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallObject.objects.all(),
+        label=_('Object (ID)'),
+    )
+    member_group_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallGroup.objects.all(),
+        label=_('Group (ID)'),
+    )
+    interface_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=Interface.objects.all(),
+        label=_('Interface (ID)'),
+    )
+    vm_interface_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=VMInterface.objects.all(),
+        label=_('VM interface (ID)'),
+    )
+
+    class Meta:
+        model = FirewallRuleValue
+        fields = ('id',)
+
+    def search(self, queryset, name, value):
+        if not value.strip():
+            return queryset
+        return queryset.filter(Q(rule__name__icontains=value) | Q(rule__policy__name__icontains=value))
+
+
+@register_filterset
+class FirewallPolicyAssignmentFilterSet(NetBoxModelFilterSet):
+    policy_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallPolicy.objects.all(),
+        label=_('Policy (ID)'),
+    )
+    policy = django_filters.ModelMultipleChoiceFilter(
+        field_name='policy__name',
+        queryset=FirewallPolicy.objects.all(),
+        to_field_name='name',
+        label=_('Policy (name)'),
+    )
+    target_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallObject.objects.filter(type=ObjectTypeChoices.TYPE_TARGET),
+        label=_('Target (ID)'),
+    )
+    target_group_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=FirewallGroup.objects.filter(type=GroupTypeChoices.TYPE_TARGET),
+        label=_('Target group (ID)'),
+    )
+
+    class Meta:
+        model = FirewallPolicyAssignment
+        fields = ('id', 'weight')
+
+    def search(self, queryset, name, value):
+        if not value.strip():
+            return queryset
+        return queryset.filter(
+            Q(policy__name__icontains=value)
+            | Q(target__name__icontains=value)
+            | Q(target_group__name__icontains=value)
+        )

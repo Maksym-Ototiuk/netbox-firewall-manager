@@ -4,6 +4,13 @@
   "firewallgroupmember:api_list_objects": 11,
   "firewallobject:api_list_objects": 12,
   "firewallobject:list_objects_with_permission": 16,
+  "firewallpolicy:api_list_objects": 12,
+  "firewallpolicy:list_objects_with_permission": 16,
+  "firewallpolicyassignment:api_list_objects": 13,
+  "firewallpolicyassignment:list_objects_with_permission": 16,
   "firewallrole:api_list_objects": 12,
-  "firewallrole:list_objects_with_permission": 16
+  "firewallrole:list_objects_with_permission": 16,
+  "firewallrule:api_list_objects": 14,
+  "firewallrule:list_objects_with_permission": 18,
+  "firewallrulevalue:api_list_objects": 10
 }

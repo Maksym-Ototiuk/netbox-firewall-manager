@@ -25,11 +25,17 @@ class NavigationTestCase(SimpleTestCase):
             [
                 'plugins:netbox_firewall_manager:firewallobject_list',
                 'plugins:netbox_firewall_manager:firewallgroup_list',
+                'plugins:netbox_firewall_manager:firewallpolicy_list',
+                'plugins:netbox_firewall_manager:firewallrule_list',
+                'plugins:netbox_firewall_manager:firewallpolicyassignment_list',
                 'plugins:netbox_firewall_manager:accessmethod_list',
                 'plugins:netbox_firewall_manager:firewallrole_list',
             ],
         )
-        self.assertEqual([str(group.label) for group in menu.groups], ['Objects & Groups', 'Access', 'Settings'])
+        self.assertEqual(
+            [str(group.label) for group in menu.groups],
+            ['Objects & Groups', 'Policies', 'Access', 'Settings'],
+        )
 
     def test_object_buttons(self):
         """

@@ -7,7 +7,11 @@ from .serializers import (
     FirewallGroupMemberSerializer,
     FirewallGroupSerializer,
     FirewallObjectSerializer,
+    FirewallPolicyAssignmentSerializer,
+    FirewallPolicySerializer,
     FirewallRoleSerializer,
+    FirewallRuleSerializer,
+    FirewallRuleValueSerializer,
 )
 
 __all__ = (
@@ -15,7 +19,11 @@ __all__ = (
     'FirewallGroupViewSet',
     'FirewallManagerRootView',
     'FirewallObjectViewSet',
+    'FirewallPolicyAssignmentViewSet',
+    'FirewallPolicyViewSet',
     'FirewallRoleViewSet',
+    'FirewallRuleValueViewSet',
+    'FirewallRuleViewSet',
 )
 
 
@@ -47,3 +55,33 @@ class FirewallGroupMemberViewSet(NetBoxModelViewSet):
     queryset = models.FirewallGroupMember.objects.all()
     serializer_class = FirewallGroupMemberSerializer
     filterset_class = filtersets.FirewallGroupMemberFilterSet
+
+
+class FirewallPolicyViewSet(NetBoxModelViewSet):
+    queryset = models.FirewallPolicy.objects.all()
+    serializer_class = FirewallPolicySerializer
+    filterset_class = filtersets.FirewallPolicyFilterSet
+
+
+class FirewallRuleViewSet(NetBoxModelViewSet):
+    # The values are read by the value fields of the serializer, also in brief mode (display needs the policy)
+    queryset = models.FirewallRule.objects.select_related('policy').prefetch_related(
+        'values__member_object',
+        'values__member_group',
+        'values__interface',
+        'values__vm_interface',
+    )
+    serializer_class = FirewallRuleSerializer
+    filterset_class = filtersets.FirewallRuleFilterSet
+
+
+class FirewallRuleValueViewSet(NetBoxModelViewSet):
+    queryset = models.FirewallRuleValue.objects.select_related('rule__policy')
+    serializer_class = FirewallRuleValueSerializer
+    filterset_class = filtersets.FirewallRuleValueFilterSet
+
+
+class FirewallPolicyAssignmentViewSet(NetBoxModelViewSet):
+    queryset = models.FirewallPolicyAssignment.objects.select_related('policy')
+    serializer_class = FirewallPolicyAssignmentSerializer
+    filterset_class = filtersets.FirewallPolicyAssignmentFilterSet

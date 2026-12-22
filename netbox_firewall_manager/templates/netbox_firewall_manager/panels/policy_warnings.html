@@ -1,0 +1,62 @@
+{% extends "ui/panels/_base.html" %}
+{% load i18n %}
+
+{% block panel_content %}
+  <ul class="list-group list-group-flush">
+    {% for target in skipped_targets %}
+      <li class="list-group-item bg-red-lt">
+        <i class="mdi mdi-close-octagon text-danger" aria-hidden="true"></i>
+        {% blocktrans trimmed with target=target technology=target.get_technology_display %}
+          {{ target }} uses {{ technology }}, which is not a firewall of this policy: the policy is not installed on it.
+        {% endblocktrans %}
+      </li>
+    {% endfor %}
+    {% for warning in warnings %}
+      <li class="list-group-item d-flex justify-content-between align-items-start gap-2 {% if warning.ignored %}bg-red-lt{% else %}bg-orange-lt{% endif %}">
+        <span>
+          <i class="mdi mdi-alert" aria-hidden="true"></i>
+          <a href="{{ warning.rule.get_absolute_url }}">{{ warning.rule.name|default:warning.rule.position }}</a>:
+          {{ warning.text }}
+        </span>
+        <form method="post" action="{% url 'plugins:netbox_firewall_manager:firewallrule_hide_warning' pk=warning.rule.pk %}" class="text-nowrap">
+          {% csrf_token %}
+          <input type="hidden" name="target" value="{{ warning.target.pk }}">
+          <input type="hidden" name="key" value="{{ warning.key }}">
+          <input type="hidden" name="return_url" value="{{ request.path }}">
+          <button type="submit" class="btn btn-sm btn-outline-secondary" title="{% trans "Hide this warning for you. Other users still see it; a new conflict shows it again." %}">
+            <i class="mdi mdi-checkbox-blank-outline" aria-hidden="true"></i> {% trans "Don't show again" %}
+          </button>
+        </form>
+      </li>
+    {% endfor %}
+  </ul>
+  {% if hidden_warnings %}
+    <details class="card-body py-2 border-top">
+      <summary class="text-muted">
+        {% blocktrans count counter=hidden_warnings|length trimmed %}
+          {{ counter }} hidden warning
+        {% plural %}
+          {{ counter }} hidden warnings
+        {% endblocktrans %}
+      </summary>
+      <ul class="list-group list-group-flush mt-2">
+        {% for warning in hidden_warnings %}
+          <li class="list-group-item d-flex justify-content-between align-items-start gap-2 text-muted">
+            <span>
+              <a href="{{ warning.rule.get_absolute_url }}">{{ warning.rule.name|default:warning.rule.position }}</a>:
+              {{ warning.text }}
+            </span>
+            <form method="post" action="{% url 'plugins:netbox_firewall_manager:firewallrule_show_warning' pk=warning.rule.pk %}" class="text-nowrap">
+              {% csrf_token %}
+              <input type="hidden" name="target" value="{{ warning.target.pk }}">
+              <input type="hidden" name="return_url" value="{{ request.path }}">
+              <button type="submit" class="btn btn-sm btn-outline-secondary">
+                <i class="mdi mdi-eye" aria-hidden="true"></i> {% trans "Show again" %}
+              </button>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+    </details>
+  {% endif %}
+{% endblock panel_content %}

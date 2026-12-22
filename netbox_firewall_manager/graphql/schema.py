@@ -5,7 +5,11 @@ from .types import (
     FirewallGroupMemberType,
     FirewallGroupType,
     FirewallObjectType,
+    FirewallPolicyAssignmentType,
+    FirewallPolicyType,
     FirewallRoleType,
+    FirewallRuleType,
+    FirewallRuleValueType,
 )
 
 __all__ = ('FirewallManagerQuery',)
@@ -28,3 +32,14 @@ class FirewallManagerQuery:
     firewall_group_member: FirewallGroupMemberType = strawberry_django.field()
     firewall_group_member_list: list[FirewallGroupMemberType] = strawberry_django.field()
 
+    firewall_policy: FirewallPolicyType = strawberry_django.field()
+    firewall_policy_list: list[FirewallPolicyType] = strawberry_django.field()
+
+    firewall_rule: FirewallRuleType = strawberry_django.field()
+    firewall_rule_list: list[FirewallRuleType] = strawberry_django.field()
+
+    firewall_rule_value: FirewallRuleValueType = strawberry_django.field()
+    firewall_rule_value_list: list[FirewallRuleValueType] = strawberry_django.field()
+
+    firewall_policy_assignment: FirewallPolicyAssignmentType = strawberry_django.field()
+    firewall_policy_assignment_list: list[FirewallPolicyAssignmentType] = strawberry_django.field()

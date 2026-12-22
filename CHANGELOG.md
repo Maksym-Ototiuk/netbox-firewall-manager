@@ -4,6 +4,52 @@ All notable changes to netbox-firewall-manager. The versions follow
 [semantic versioning](https://semver.org/). Until version 1.0 the database
 schema can change without a migration path (see the README, *Upgrading*).
 
+## Unreleased
+
+The database schema changed: remove the tables of 0.3.0 with
+`manage.py migrate netbox_firewall_manager zero` before upgrading (see the
+README, *Upgrading*). The data of the plugin is lost.
+
+### Added
+
+- Policies: ordered rules for one or more firewalls (UFW, nftables or
+  both). The enabled rules must be compliant with all firewalls of the
+  policy, and the policy can be assigned to targets of any of them, so one
+  policy is installed on targets of different firewalls. Adding a firewall
+  disables the rules it cannot express.
+- Rules: position, direction (inbound, outbound, forwarded), action (allow,
+  deny, reject), logging, IPv4 / IPv6 switches, explicit *any* for the
+  source, the destination and the service, several objects and groups per
+  field, and incoming / outgoing interfaces (interface objects, interface
+  groups, NetBox interfaces and VM interfaces). Rules can be disabled;
+  rules that a firewall of the policy cannot express cannot be enabled.
+- Compliance and flags of rules and policies (wildcard, range, except,
+  ICMP, IP protocol, NetBox interface, any, empty, filtered). Rules that
+  would not be installed (an empty group, addresses of disabled IP versions
+  only) are highlighted in red with the reason.
+- NetBox interfaces in rules apply only on the target of their device or
+  virtual machine. The policy page warns when they are skipped or the rule
+  is ignored on a target; each user can hide a warning for themselves, and
+  a new conflict shows it again.
+- Assignments of policies to targets and target groups with a weight
+  (1–65535, default 1000): the policies of a target are stacked by weight.
+  The target page lists its policies in order.
+- A content hash per policy, recalculated when the policy, its rules or
+  anything they use changes (groups, objects, NetBox objects, renamed or
+  moved interfaces), and a revision hash: *Recalculate now* on the policy
+  page. Policies that wait for recalculation are marked in the list (and a
+  filter), on their page and, with their number, on the pages of the
+  groups they use.
+- Objects, groups and NetBox interfaces used in rules, and targets and
+  target groups with assignments, cannot be deleted. Their pages list the
+  rules and assignments that use them, and the filter *Used* considers
+  them.
+- Menu section *Policies* (policies, rules, assignments), bulk import,
+  export, edit and delete, global search, REST API endpoints `policies/`,
+  `rules/`, `rule-values/`, `policy-assignments/` and GraphQL types for
+  policies, rules, rule values and assignments.
+- Roles can be given to policies.
+
 ## 0.3.0 (2026-12-22)
 
 No database migration is needed: upgrade from 0.2.0 without

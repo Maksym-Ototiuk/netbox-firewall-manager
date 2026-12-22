@@ -1,0 +1,67 @@
+{% extends "ui/panels/_base.html" %}
+{% load i18n %}
+{% load helpers %}
+
+{% block panel_content %}
+  {% comment %}
+    One row per rule, in order. Rows are highlighted: red when the rule is not
+    installed (anywhere, or on any of the targets), orange when values or
+    targets are skipped; the reasons are in the tooltip of the first column.
+  {% endcomment %}
+  <div class="table-responsive">
+    <table class="table table-hover">
+      <thead>
+        <tr>
+          <th scope="col">{% trans "Position" %}</th>
+          <th scope="col">{% trans "Name" %}</th>
+          <th scope="col">{% trans "Direction" %}</th>
+          <th scope="col">{% trans "Action" %}</th>
+          <th scope="col">{% trans "Source" %}</th>
+          <th scope="col">{% trans "Destination" %}</th>
+          <th scope="col">{% trans "Service" %}</th>
+          <th scope="col">{% trans "Interfaces" %}</th>
+          <th scope="col">{% trans "IP" %}</th>
+          <th scope="col">{% trans "Log" %}</th>
+          <th scope="col">{% trans "Flags" %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rule_rows %}
+          {% with rule=row.rule fields=row.result.fields %}
+            <tr class="{% if not rule.enabled %}text-muted{% endif %}" data-fwm-rule-level="{{ row.level|default:'' }}">
+              <td class="{{ row.css }}">
+                {% if row.messages %}
+                  <span data-bs-toggle="tooltip" data-bs-html="false" title="{{ row.messages|join:' ' }}">
+                    <i class="mdi {% if row.level == 'danger' %}mdi-close-octagon text-danger{% else %}mdi-alert text-orange{% endif %}" aria-hidden="true"></i>
+                  </span>
+                {% endif %}
+                {{ rule.position }}
+              </td>
+              <td class="{{ row.css }}">
+                <a href="{{ rule.get_absolute_url }}">{{ rule.name|default:"—" }}</a>
+                {% if not rule.enabled %}<span class="badge text-bg-secondary">{% trans "Disabled" %}</span>{% endif %}
+              </td>
+              <td class="{{ row.css }}">{% badge rule.get_direction_display bg_color=rule.get_direction_color %}</td>
+              <td class="{{ row.css }}">{% badge rule.get_action_display bg_color=rule.get_action_color %}</td>
+              <td class="{{ row.css }}">{% include "netbox_firewall_manager/inc/rule_field.html" with field=fields.source %}</td>
+              <td class="{{ row.css }}">{% include "netbox_firewall_manager/inc/rule_field.html" with field=fields.destination %}</td>
+              <td class="{{ row.css }}">{% include "netbox_firewall_manager/inc/rule_field.html" with field=fields.service %}</td>
+              <td class="{{ row.css }}">
+                {% if fields.in_interface.values %}<span class="text-muted">{% trans "in" %}:</span> {% include "netbox_firewall_manager/inc/rule_field.html" with field=fields.in_interface %}{% endif %}
+                {% if fields.out_interface.values %}{% if fields.in_interface.values %}<br>{% endif %}<span class="text-muted">{% trans "out" %}:</span> {% include "netbox_firewall_manager/inc/rule_field.html" with field=fields.out_interface %}{% endif %}
+                {% if not fields.in_interface.values and not fields.out_interface.values %}<span class="text-muted">{% trans "any" %}</span>{% endif %}
+              </td>
+              <td class="{{ row.css }}">{% if rule.ipv4 and rule.ipv6 %}{% trans "IPv4, IPv6" %}{% elif rule.ipv4 %}IPv4{% else %}IPv6{% endif %}</td>
+              <td class="{{ row.css }}">{% checkmark rule.log show_false=False %}</td>
+              <td class="{{ row.css }}">{% for flag in row.flag_badges %}<span class="badge text-bg-{{ flag.color }}">{{ flag.label }}</span> {% endfor %}</td>
+            </tr>
+          {% endwith %}
+        {% empty %}
+          <tr>
+            <td colspan="11" class="text-muted">{% trans "This policy has no rules." %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endblock panel_content %}
